@@ -1,0 +1,143 @@
+// @vitest-environment node
+import { beforeEach, describe, expect, it } from "vitest";
+import type Database from "better-sqlite3";
+import { applyMigrations, createTestDriver } from "../test/sqliteDriver";
+import { createNotesRepository, EmptyNoteError, type NotesRepository } from "./notes";
+
+let raw: Database.Database;
+let notes: NotesRepository;
+
+beforeEach(() => {
+  const test = createTestDriver();
+  raw = test.raw;
+  notes = createNotesRepository(test.driver);
+});
+
+const count = () => (raw.prepare("SELECT COUNT(*) AS n FROM notes").get() as { n: number }).n;
+
+describe("migrations", () => {
+  it("creates the notes table with every data-model column", () => {
+    const columns = (raw.prepare("PRAGMA table_info(notes)").all() as { name: string }[]).map(
+      (c) => c.name,
+    );
+    expect(columns).toEqual([
+      "id",
+      "raw_text",
+      "title",
+      "domain",
+      "due",
+      "due_confidence",
+      "status",
+      "enrichment_status",
+      "created_at",
+    ]);
+  });
+
+  it("can be re-applied without error", () => {
+    expect(() => applyMigrations(raw)).not.toThrow();
+  });
+});
+
+describe("notes.create", () => {
+  it("saves raw text as an open, pending, un-enriched note", async () => {
+    const now = new Date("2026-12-11T17:30:00.000Z");
+    const note = await notes.create("email Prof Lee about extension, due fri", {
+      id: "n1",
+      now,
+    });
+
+    expect(note).toEqual({
+      id: "n1",
+      raw_text: "email Prof Lee about extension, due fri",
+      title: null,
+      domain: null,
+      due: null,
+      due_confidence: "none",
+      status: "open",
+      enrichment_status: "pending",
+      created_at: "2026-12-11T17:30:00.000Z",
+    });
+    expect(await notes.get("n1")).toEqual(note);
+  });
+
+  it("trims surrounding whitespace but keeps inner text exactly", async () => {
+    const note = await notes.create("  buy milk\n  and eggs  \n");
+    expect(note.raw_text).toBe("buy milk\n  and eggs");
+    expect((await notes.get(note.id))?.raw_text).toBe("buy milk\n  and eggs");
+  });
+
+  it.each(["", "   ", "\n\t "])("rejects empty input %j and stores nothing", async (text) => {
+    await expect(notes.create(text)).rejects.toBeInstanceOf(EmptyNoteError);
+    expect(count()).toBe(0);
+  });
+
+  it("stores quotes, SQL, emoji and non-Latin text verbatim", async () => {
+    const text = `it's "fine"'); DROP TABLE notes; -- 🚀 截止日期 ñ`;
+    const note = await notes.create(text);
+    expect((await notes.get(note.id))?.raw_text).toBe(text);
+    expect(count()).toBe(1);
+  });
+
+  it("stores long notes without truncation", async () => {
+    const text = "x".repeat(100_000);
+    const note = await notes.create(text);
+    expect((await notes.get(note.id))?.raw_text).toHaveLength(100_000);
+  });
+
+  it("gives every note a unique id by default", async () => {
+    const created = await Promise.all(["a", "b", "c"].map((t) => notes.create(t)));
+    expect(new Set(created.map((n) => n.id)).size).toBe(3);
+  });
+
+  it("refuses a duplicate id rather than overwriting the existing note", async () => {
+    await notes.create("first", { id: "same" });
+    await expect(notes.create("second", { id: "same" })).rejects.toThrow();
+    expect((await notes.get("same"))?.raw_text).toBe("first");
+  });
+});
+
+describe("notes.get", () => {
+  it("returns null for an unknown id", async () => {
+    expect(await notes.get("missing")).toBeNull();
+  });
+});
+
+describe("notes.list", () => {
+  it("returns notes newest first", async () => {
+    await notes.create("old", { now: new Date("2026-01-01T00:00:00Z") });
+    await notes.create("new", { now: new Date("2026-03-01T00:00:00Z") });
+    await notes.create("mid", { now: new Date("2026-02-01T00:00:00Z") });
+    expect((await notes.list()).map((n) => n.raw_text)).toEqual(["new", "mid", "old"]);
+  });
+
+  it("orders notes saved in the same millisecond by insertion", async () => {
+    const now = new Date("2026-01-01T00:00:00Z");
+    await notes.create("first", { now });
+    await notes.create("second", { now });
+    expect((await notes.list()).map((n) => n.raw_text)).toEqual(["second", "first"]);
+  });
+});
+
+describe("schema constraints", () => {
+  const insert = (column: string, value: string) =>
+    raw
+      .prepare(
+        `INSERT INTO notes (id, raw_text, created_at, ${column}) VALUES ('x', 'text', '2026-01-01', ?)`,
+      )
+      .run(value);
+
+  it.each([
+    ["domain", "work"],
+    ["due_confidence", "maybe"],
+    ["status", "archived"],
+    ["enrichment_status", "running"],
+  ])("rejects invalid %s value %j", (column, value) => {
+    expect(() => insert(column, value)).toThrow(/CHECK constraint/);
+  });
+
+  it("rejects blank raw_text even when written directly", () => {
+    expect(() =>
+      raw.prepare("INSERT INTO notes (id, raw_text, created_at) VALUES ('x', '  ', '2026')").run(),
+    ).toThrow(/CHECK constraint/);
+  });
+});
