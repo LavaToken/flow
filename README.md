@@ -21,6 +21,15 @@ Press `Cmd+Shift+Space` (macOS) or `Ctrl+Shift+Space` (Windows/Linux) to open th
 box. Notes are stored in `flow.db` in the app's config directory
 (`~/Library/Application Support/com.lavatoken.flow/` on macOS).
 
+## Trying the parser
+
+`npm run parse` runs the note parser against any OpenAI-compatible endpoint. Copy
+`.env.example` to `.env.local` and set the model, then:
+
+```sh
+npm run parse -- "email Prof Lee about extension, due fri"
+```
+
 ## License
 
 MIT
