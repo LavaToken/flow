@@ -1,5 +1,10 @@
 export type { ParseNote, ParseResult, ParsedNote, ParseFailureReason } from "../domain/parser";
-export { configFromEnv } from "./config";
+export {
+  createAnthropicProvider,
+  DEFAULT_ANTHROPIC_MODEL,
+  type AnthropicConfig,
+} from "./anthropic";
+export { configFromEnv, createProvider, describeProvider, type ProviderConfig } from "./config";
 export { DEFAULT_DUE_HOUR, extractDue, type ExtractedDue } from "./dates";
 export {
   createOpenAICompatibleProvider,

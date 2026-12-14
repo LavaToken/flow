@@ -11,8 +11,9 @@ import { parseArgs } from "node:util";
 import { existsSync } from "node:fs";
 import {
   configFromEnv,
-  createOpenAICompatibleProvider,
   createParseNote,
+  createProvider,
+  describeProvider,
   extractDue,
 } from "../src/llm";
 
@@ -50,9 +51,9 @@ try {
   process.exit(2);
 }
 
-console.error(`model ${config.model} @ ${config.baseUrl} | now ${now.toISOString()} | tz ${tz}`);
+console.error(`${describeProvider(config)} | now ${now.toISOString()} | tz ${tz}`);
 const started = performance.now();
-const result = await createParseNote(createOpenAICompatibleProvider(config))(text, now, tz);
+const result = await createParseNote(createProvider(config))(text, now, tz);
 const ms = Math.round(performance.now() - started);
 
 let matched: string | null = null;

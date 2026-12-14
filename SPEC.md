@@ -40,8 +40,9 @@ Table `notes` (see `src-tauri/migrations/`):
   a note. If enrichment fails, the note stays with `enrichment_status = failed` and its raw
   text intact.
 - **Pluggable LLM.** All model access goes through one interface:
-  `parse_note(text, now, tz) -> ParsedNote` (`NoteParser.parseNote` in TypeScript). Any
-  OpenAI-compatible endpoint works: Ollama, LM Studio, OpenRouter, OpenAI.
+  `parse_note(text, now, tz) -> ParsedNote` (`createParseNote` in `src/llm`). Two providers:
+  any OpenAI-compatible endpoint (Ollama, LM Studio, OpenRouter, OpenAI) and Claude through
+  the official Anthropic SDK.
 - **Deterministic dates.** Due dates are parsed with chrono-node, not the LLM, using the
   caller's `now` and IANA time zone. A time in the note gives `exact`; a day alone gives
   `fuzzy` at 09:00 local (or later that day if 09:00 has passed); no date gives `none`.

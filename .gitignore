@@ -12,6 +12,17 @@ dist
 dist-ssr
 *.local
 
+# Secrets. .env.example stays tracked.
+.env
+.env.*
+!.env.example
+
+# Local databases (app data lives outside the repo; don't commit a copy)
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
