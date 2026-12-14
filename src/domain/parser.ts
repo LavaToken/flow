@@ -1,17 +1,31 @@
 import type { Domain, DueConfidence } from "./note";
 
 /**
- * Output of the enrichment pass. Dates come from chrono-node; title and
- * domain come from the LLM. Implemented in Milestones 3 and 4.
+ * Structured fields extracted from a note. Dates come from chrono-node;
+ * title and domain come from the LLM. Implemented in `src/llm`.
  */
 export interface ParsedNote {
   title: string;
   domain: Domain;
+  /** UTC ISO 8601 instant, or null. */
   due: string | null;
   due_confidence: DueConfidence;
 }
 
-/** The single seam every LLM backend plugs into. */
-export interface NoteParser {
-  parseNote(text: string, now: Date, tz: string): Promise<ParsedNote>;
-}
+export type ParseFailureReason =
+  /** `tz` is not a valid IANA time zone. */
+  | "invalid_input"
+  /** The endpoint could not be reached, timed out, or returned an HTTP error. */
+  | "provider_error"
+  /** The model's reply was not valid JSON for the schema, even after one retry. */
+  | "invalid_output";
+
+export type ParseResult =
+  | { ok: true; note: ParsedNote }
+  | { ok: false; reason: ParseFailureReason; message: string; attempts: number };
+
+/**
+ * `parse_note(text, now, tz) -> ParsedNote`. Never throws: on failure it
+ * returns `{ ok: false }` so the caller can leave the note as raw text.
+ */
+export type ParseNote = (text: string, now: Date, tz: string) => Promise<ParseResult>;

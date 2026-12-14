@@ -40,10 +40,13 @@ Table `notes` (see `src-tauri/migrations/`):
   a note. If enrichment fails, the note stays with `enrichment_status = failed` and its raw
   text intact.
 - **Pluggable LLM.** All model access goes through one interface:
-  `parse_note(text, now, tz) -> ParsedNote` (`NoteParser.parseNote` in TypeScript). Any
-  OpenAI-compatible endpoint works: Ollama, LM Studio, OpenRouter, OpenAI.
-- **Deterministic dates.** Due dates are parsed with chrono-node, not the LLM. The LLM
-  handles title and domain only.
+  `parse_note(text, now, tz) -> ParsedNote` (`createParseNote` in `src/llm`). Two providers:
+  any OpenAI-compatible endpoint (Ollama, LM Studio, OpenRouter, OpenAI) and Claude through
+  the official Anthropic SDK.
+- **Deterministic dates.** Due dates are parsed with chrono-node, not the LLM, using the
+  caller's `now` and IANA time zone. A time in the note gives `exact`; a day alone gives
+  `fuzzy` at 09:00 local (or later that day if 09:00 has passed); no date gives `none`.
+  The LLM handles title and domain only.
 - **Local-first, no telemetry by default.** Notes live in a local SQLite file. Nothing
   leaves the machine except calls to the LLM endpoint the user configures.
 
@@ -55,13 +58,17 @@ Table `notes` (see `src-tauri/migrations/`):
       frameless, always-on-top, centered input window. Enter saves the note with
       `enrichment_status = pending`, clears the box, and hides the window. Escape hides
       without saving. The window appears fast and focuses the input immediately.
-- [ ] **M2 — Expanded view.** List all notes grouped by domain (un-enriched notes in their
+- [x] **M2 — Parsing module (no UI).** `src/llm/`: `LlmProvider` interface and an
+      OpenAI-compatible adapter (base URL, API key, model from config). `parse_note` asks for
+      structured JSON (JSON schema), validates with zod, retries once on invalid output, and
+      returns a failure result instead of throwing. chrono-node extracts `due` and
+      `due_confidence` from the given `now` and `tz`; the LLM never does date math.
+      `npm run parse -- "note"` for testing against a real endpoint.
+- [x] **M3 — Enrichment queue.** Background worker that runs `parse_note` on `pending`
+      notes, writes results (`done`) or marks `failed` without touching `raw_text`, retries
+      provider errors with backoff, and resumes on restart.
+- [ ] **M4 — Expanded view.** List all notes grouped by domain (un-enriched notes in their
       own group), mark done / reopen, open from tray or dock.
-- [ ] **M3 — Date parsing.** chrono-node extracts `due` and `due_confidence` using the
-      user's time zone.
-- [ ] **M4 — LLM enrichment.** `NoteParser` interface with an OpenAI-compatible client;
-      background queue that processes `pending` notes, retries with backoff, marks
-      `failed` without touching `raw_text`, and resumes on restart.
 - [ ] **M5 — Notifications.** Local notifications for open notes with a due time;
       rescheduled when notes change.
 - [ ] **M6 — Settings.** LLM endpoint, model and API key (stored in the OS keychain),

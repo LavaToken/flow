@@ -5,10 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "npm run typecheck && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
-    "typecheck": "tsc -b",
+    "typecheck": "tsc -b && tsc -p scripts",
     "lint": "eslint .",
     "lint:rust": "cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings",
     "format": "prettier --write . && cargo fmt --manifest-path src-tauri/Cargo.toml",
@@ -16,13 +16,18 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
+    "parse": "tsx scripts/parse.ts",
+    "eval": "tsx scripts/eval.ts",
     "check": "npm run format:check && npm run lint && npm run build && npm run test && npm run lint:rust && npm run test:rust"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.20.0",
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-sql": "^2.7.0",
+    "chrono-node": "^2.10.3",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -43,6 +48,7 @@
     "globals": "^17.15.0",
     "jsdom": "^31.2.0",
     "prettier": "^3.10.2",
+    "tsx": "^4.23.15",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.75.0",
     "vite": "^8.0.16",
