@@ -7,6 +7,16 @@ export {
 export { configFromEnv, createProvider, describeProvider, type ProviderConfig } from "./config";
 export { DEFAULT_DUE_HOUR, extractDue, type ExtractedDue } from "./dates";
 export {
+  formatReport,
+  parseEvalCases,
+  runEval,
+  summarize,
+  TITLE_PASS_F1,
+  type CaseScore,
+  type EvalCase,
+  type EvalSummary,
+} from "./eval";
+export {
   createOpenAICompatibleProvider,
   type FetchLike,
   type OpenAICompatibleConfig,

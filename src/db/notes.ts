@@ -1,4 +1,5 @@
 import type { Note } from "../domain/note";
+import type { ParsedNote } from "../domain/parser";
 import type { SqlDriver } from "./driver";
 
 export class EmptyNoteError extends Error {
@@ -21,6 +22,15 @@ export interface NotesRepository {
   get(id: string): Promise<Note | null>;
   /** Newest first. */
   list(): Promise<Note[]>;
+  /** Notes still waiting for enrichment (`pending` or `failed`), oldest first. */
+  listUnenriched(): Promise<Note[]>;
+  /**
+   * Writes the parsed fields and sets enrichment_status = 'done'. Never touches
+   * raw_text. Does nothing if the note is gone or already done.
+   */
+  completeEnrichment(id: string, parsed: ParsedNote): Promise<void>;
+  /** Sets enrichment_status = 'failed' unless the note is already done. Never touches raw_text. */
+  failEnrichment(id: string): Promise<void>;
 }
 
 export function createNotesRepository(db: SqlDriver): NotesRepository {
@@ -67,6 +77,31 @@ export function createNotesRepository(db: SqlDriver): NotesRepository {
 
     async list() {
       return db.select<Note>("SELECT * FROM notes ORDER BY created_at DESC, rowid DESC");
+    },
+
+    async listUnenriched() {
+      return db.select<Note>(
+        `SELECT * FROM notes
+         WHERE enrichment_status IN ('pending', 'failed')
+         ORDER BY created_at ASC, rowid ASC`,
+      );
+    },
+
+    async completeEnrichment(id, parsed) {
+      await db.execute(
+        `UPDATE notes
+         SET title = ?, domain = ?, due = ?, due_confidence = ?, enrichment_status = 'done'
+         WHERE id = ? AND enrichment_status != 'done'`,
+        [parsed.title, parsed.domain, parsed.due, parsed.due_confidence, id],
+      );
+    },
+
+    async failEnrichment(id) {
+      await db.execute(
+        `UPDATE notes SET enrichment_status = 'failed'
+         WHERE id = ? AND enrichment_status != 'done'`,
+        [id],
+      );
     },
   };
 }

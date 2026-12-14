@@ -64,7 +64,7 @@ Table `notes` (see `src-tauri/migrations/`):
       returns a failure result instead of throwing. chrono-node extracts `due` and
       `due_confidence` from the given `now` and `tz`; the LLM never does date math.
       `npm run parse -- "note"` for testing against a real endpoint.
-- [ ] **M3 — Enrichment queue.** Background worker that runs `parse_note` on `pending`
+- [x] **M3 — Enrichment queue.** Background worker that runs `parse_note` on `pending`
       notes, writes results (`done`) or marks `failed` without touching `raw_text`, retries
       provider errors with backoff, and resumes on restart.
 - [ ] **M4 — Expanded view.** List all notes grouped by domain (un-enriched notes in their

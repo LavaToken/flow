@@ -1,5 +1,6 @@
 mod capture;
 mod db;
+mod llm_env;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -14,7 +15,10 @@ pub fn run() {
             register_capture_shortcut(app.handle())?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![capture::hide_capture])
+        .invoke_handler(tauri::generate_handler![
+            capture::hide_capture,
+            llm_env::llm_env
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

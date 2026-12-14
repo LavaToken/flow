@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type Database from "better-sqlite3";
 import { applyMigrations, createTestDriver } from "../test/sqliteDriver";
+import type { ParsedNote } from "../domain/parser";
 import { createNotesRepository, EmptyNoteError, type NotesRepository } from "./notes";
 
 let raw: Database.Database;
@@ -115,6 +116,71 @@ describe("notes.list", () => {
     await notes.create("first", { now });
     await notes.create("second", { now });
     expect((await notes.list()).map((n) => n.raw_text)).toEqual(["second", "first"]);
+  });
+});
+
+const PARSED: ParsedNote = {
+  title: "Email Prof Lee about extension",
+  domain: "school",
+  due: "2026-12-11T17:00:00.000Z",
+  due_confidence: "fuzzy",
+};
+
+describe("notes.listUnenriched", () => {
+  it("returns pending and failed notes, oldest first, and skips done ones", async () => {
+    await notes.create("b", { id: "b", now: new Date("2026-01-02T00:00:00Z") });
+    await notes.create("a", { id: "a", now: new Date("2026-01-01T00:00:00Z") });
+    await notes.create("c", { id: "c", now: new Date("2026-01-03T00:00:00Z") });
+    await notes.create("d", { id: "d", now: new Date("2026-01-04T00:00:00Z") });
+    await notes.failEnrichment("b");
+    await notes.completeEnrichment("c", PARSED);
+
+    expect((await notes.listUnenriched()).map((n) => [n.id, n.enrichment_status])).toEqual([
+      ["a", "pending"],
+      ["b", "failed"],
+      ["d", "pending"],
+    ]);
+  });
+});
+
+describe("notes.completeEnrichment", () => {
+  it("writes the parsed fields and marks the note done, keeping raw_text", async () => {
+    const created = await notes.create("email Prof Lee about extension, due fri", { id: "n1" });
+    await notes.completeEnrichment("n1", PARSED);
+
+    expect(await notes.get("n1")).toEqual({
+      ...created,
+      ...PARSED,
+      enrichment_status: "done",
+    });
+  });
+
+  it("can complete a note that previously failed", async () => {
+    await notes.create("x", { id: "n1" });
+    await notes.failEnrichment("n1");
+    await notes.completeEnrichment("n1", { ...PARSED, due: null, due_confidence: "none" });
+    expect(await notes.get("n1")).toMatchObject({ enrichment_status: "done", due: null });
+  });
+
+  it("does not overwrite a note that is already done", async () => {
+    await notes.create("x", { id: "n1" });
+    await notes.completeEnrichment("n1", PARSED);
+    await notes.completeEnrichment("n1", { ...PARSED, title: "Other" });
+    await notes.failEnrichment("n1");
+    expect(await notes.get("n1")).toMatchObject({ title: PARSED.title, enrichment_status: "done" });
+  });
+
+  it("ignores unknown ids", async () => {
+    await notes.completeEnrichment("missing", PARSED);
+    expect(count()).toBe(0);
+  });
+});
+
+describe("notes.failEnrichment", () => {
+  it("marks the note failed and leaves every other field alone", async () => {
+    const created = await notes.create("call mom tomorrow 3pm", { id: "n1" });
+    await notes.failEnrichment("n1");
+    expect(await notes.get("n1")).toEqual({ ...created, enrichment_status: "failed" });
   });
 });
 
