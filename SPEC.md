@@ -43,10 +43,12 @@ Table `notes` (see `src-tauri/migrations/`):
   `parse_note(text, now, tz) -> ParsedNote` (`createParseNote` in `src/llm`). Two providers:
   any OpenAI-compatible endpoint (Ollama, LM Studio, OpenRouter, OpenAI) and Claude through
   the official Anthropic SDK.
-- **Deterministic dates.** Due dates are parsed with chrono-node, not the LLM, using the
+- **Deterministic dates.** Due dates are computed by chrono-node, not the LLM, using the
   caller's `now` and IANA time zone. A time in the note gives `exact`; a day alone gives
   `fuzzy` at 09:00 local (or later that day if 09:00 has passed); no date gives `none`.
-  The LLM handles title and domain only.
+  The LLM handles title and domain. Its only part in dates: when the note has a clock
+  time with no am/pm, it answers `am`, `pm` or `none`, and chrono-node uses that to
+  compute the instant. An explicit am/pm or 24-hour time always wins.
 - **Local-first, no telemetry by default.** Notes live in a local SQLite file. Nothing
   leaves the machine except calls to the LLM endpoint the user configures.
 
@@ -67,9 +69,9 @@ Table `notes` (see `src-tauri/migrations/`):
 - [x] **M3 — Enrichment queue.** Background worker that runs `parse_note` on `pending`
       notes, writes results (`done`) or marks `failed` without touching `raw_text`, retries
       provider errors with backoff, and resumes on restart.
-- [ ] **M4 — Expanded view.** List all notes grouped by domain (un-enriched notes in their
+- [x] **M4 — Expanded view.** List all notes grouped by domain (un-enriched notes in their
       own group), mark done / reopen, open from tray or dock.
-- [ ] **M5 — Notifications.** Local notifications for open notes with a due time;
+- [x] **M5 — Notifications.** Local notifications for open notes with a due time;
       rescheduled when notes change.
 - [ ] **M6 — Settings.** LLM endpoint, model and API key (stored in the OS keychain),
       configurable hotkey, launch at login.

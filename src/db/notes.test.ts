@@ -184,6 +184,54 @@ describe("notes.failEnrichment", () => {
   });
 });
 
+describe("notes.setStatus", () => {
+  it("marks a note done and reopens it, leaving every other field alone", async () => {
+    const created = await notes.create("call mom", { id: "n1" });
+    await notes.completeEnrichment("n1", PARSED);
+    const enriched = await notes.get("n1");
+
+    await notes.setStatus("n1", "done");
+    expect(await notes.get("n1")).toEqual({ ...enriched, status: "done" });
+
+    await notes.setStatus("n1", "open");
+    expect(await notes.get("n1")).toEqual(enriched);
+    expect(enriched?.raw_text).toBe(created.raw_text);
+  });
+
+  it("ignores unknown ids", async () => {
+    await notes.setStatus("missing", "done");
+    expect(count()).toBe(0);
+  });
+});
+
+describe("notes.setTitle", () => {
+  it("sets a trimmed title and leaves raw_text and everything else alone", async () => {
+    await notes.create("call scott tmrw 3:30", { id: "n1" });
+    await notes.completeEnrichment("n1", PARSED);
+    const before = await notes.get("n1");
+
+    await notes.setTitle("n1", "  Call Scott about the offer  ");
+    expect(await notes.get("n1")).toEqual({ ...before, title: "Call Scott about the offer" });
+  });
+
+  it("rejects a blank title", async () => {
+    await notes.create("x", { id: "n1" });
+    await expect(notes.setTitle("n1", "   ")).rejects.toBeInstanceOf(EmptyNoteError);
+    expect((await notes.get("n1"))?.title).toBeNull();
+  });
+
+  it("keeps a title set before enrichment finishes", async () => {
+    await notes.create("call scott", { id: "n1" });
+    await notes.setTitle("n1", "My title");
+    await notes.completeEnrichment("n1", PARSED);
+    expect(await notes.get("n1")).toMatchObject({
+      title: "My title",
+      domain: PARSED.domain,
+      enrichment_status: "done",
+    });
+  });
+});
+
 describe("schema constraints", () => {
   const insert = (column: string, value: string) =>
     raw

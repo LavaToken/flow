@@ -1,9 +1,12 @@
 import { configFromEnv, type ProviderConfig } from "../llm";
+import { parseSettings, settingsToEnv } from "./settings";
 
 /** What the `llm_env` Tauri command returns (src-tauri/src/llm_env.rs). */
 export interface LlmEnv {
   env: Record<string, string>;
   dotenv: string | null;
+  /** settings.json text, or null when the file doesn't exist. */
+  settings: string | null;
 }
 
 /**
@@ -29,12 +32,17 @@ export function parseDotenv(text: string): Record<string, string> {
 }
 
 /**
- * Provider config for the app, from the same sources as `npm run parse`.
- * Environment variables win over `.env.local`, as with Node's loadEnvFile.
- * Throws when the config is incomplete (e.g. no FLOW_LLM_MODEL).
+ * Provider config for the app. Later sources win:
+ * settings.json < `.env.local` < environment variables, so the CLI's
+ * developer overrides still apply. Throws when the config is incomplete
+ * (e.g. no FLOW_LLM_MODEL) or settings.json is invalid.
  */
-export function providerConfigFromLlmEnv({ env, dotenv }: LlmEnv): ProviderConfig {
-  const merged = { ...(dotenv ? parseDotenv(dotenv) : {}), ...env };
+export function providerConfigFromLlmEnv({ env, dotenv, settings }: LlmEnv): ProviderConfig {
+  const merged = {
+    ...(settings === null ? {} : settingsToEnv(parseSettings(settings))),
+    ...(dotenv ? parseDotenv(dotenv) : {}),
+    ...env,
+  };
   const config = configFromEnv(merged);
   if (config.provider !== "anthropic") return config;
   // In the webview the SDK can't read ANTHROPIC_API_KEY or an `ant auth` profile itself.

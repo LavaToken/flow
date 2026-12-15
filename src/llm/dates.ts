@@ -14,6 +14,9 @@ export interface ExtractedDue {
 
 const NO_DUE: ExtractedDue = { due: null, due_confidence: "none", matched_text: null };
 
+/** The LLM's guess for a clock time written without am/pm ("call at 3:30" → pm). */
+export type Meridiem = "am" | "pm";
+
 /** Throws RangeError for an unknown IANA time zone. */
 export function assertValidTimeZone(tz: string): void {
   new Intl.DateTimeFormat("en-US", { timeZone: tz });
@@ -27,8 +30,12 @@ export function assertValidTimeZone(tz: string): void {
  * - Only a day is present ("fri", "next week", "dec 20") → `fuzzy`, at DEFAULT_DUE_HOUR
  *   local time (or later the same day if that has already passed).
  * - Nothing → `none`.
+ *
+ * `meridiem` is the LLM's guess for a clock time written without am/pm
+ * ("call at 3:30" → pm). It only picks the half of the day; chrono still does
+ * all date math, and an explicit "3:30am" or "15:30" always wins.
  */
-export function extractDue(text: string, now: Date, tz: string): ExtractedDue {
+export function extractDue(text: string, now: Date, tz: string, meridiem?: Meridiem): ExtractedDue {
   assertValidTimeZone(tz);
 
   const [result] = chrono.parse(
@@ -56,8 +63,36 @@ export function extractDue(text: string, now: Date, tz: string): ExtractedDue {
     const at = (hour: number, minute: number, second = 0) =>
       zonedTimeToUtc({ ...day, hour, minute, second }, tz);
 
-    if (hasTime) {
-      instant = at(start.get("hour") ?? 0, start.get("minute") ?? 0, start.get("second") ?? 0);
+    const hour = start.get("hour") ?? 0;
+    const minute = start.get("minute") ?? 0;
+    const second = start.get("second") ?? 0;
+    const guessHour =
+      hasTime && meridiem && !start.isCertain("meridiem") && hour >= 1 && hour <= 12
+        ? (hour % 12) + (meridiem === "pm" ? 12 : 0)
+        : null;
+
+    if (guessHour !== null && guessHour !== hour) {
+      // chrono assumed the other half of the day. With no explicit date, take
+      // the first matching time after `now`: today if still ahead, else chrono's day.
+      const local = new Date(now.getTime() + offsetMinutes(now, tz) * 60_000);
+      const today = {
+        year: local.getUTCFullYear(),
+        month: local.getUTCMonth() + 1,
+        day: local.getUTCDate(),
+      };
+      const dateWritten = (["day", "weekday", "month", "year"] as const).some((c) =>
+        start.isCertain(c),
+      );
+      const days = dateWritten ? [day] : [today, day];
+      const candidates = days.map((d) =>
+        zonedTimeToUtc({ ...d, hour: guessHour, minute, second }, tz),
+      );
+      instant =
+        candidates.find((c) => c > now) ??
+        candidates[candidates.length - 1] ??
+        at(hour, minute, second);
+    } else if (hasTime) {
+      instant = at(hour, minute, second);
     } else {
       // A day without a time. Prefer DEFAULT_DUE_HOUR; for today ("tonight",
       // "due today") fall back to chrono's implied time, then end of day, so

@@ -13,3 +13,6 @@
 {"text":"pay rent on the 1st","domain":"personal","due":"2027-01-01T09:00:00.000Z","title":"Pay rent","now":"2026-12-10T18:00:00Z","tz":"Europe/London"}
 {"text":"look into that rust async book someone mentioned","domain":"other","due":null,"title":"Look into Rust async book","now":"2026-12-10T18:00:00Z","tz":"America/Los_Angeles"}
 {"text":"idea: app that turns voice memos into todo lists","domain":"other","due":null,"title":"App idea: voice memos to todo lists","now":"2026-12-10T18:00:00Z","tz":"America/Los_Angeles"}
+{"text":"call scott nichols tomorrow 3:30","domain":"career","due":"2026-12-11T23:30:00.000Z","title":"Call Scott Nichols","now":"2026-12-10T18:00:00Z","tz":"America/Los_Angeles"}
+{"text":"gym tomorrow at 6","domain":"personal","due":"2026-12-11T14:00:00.000Z","title":"Go to the gym","now":"2026-12-10T18:00:00Z","tz":"America/Los_Angeles"}
+{"text":"dinner with alex friday at 7","domain":"personal","due":"2026-12-12T03:00:00.000Z","title":"Dinner with Alex","now":"2026-12-10T18:00:00Z","tz":"America/Los_Angeles"}

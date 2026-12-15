@@ -1,0 +1,120 @@
+html[data-window="main"] body {
+  margin: 0;
+  background: Canvas;
+  color: CanvasText;
+}
+
+.notes {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 24px 24px 56px;
+  font-size: 14px;
+}
+
+.notes-group h2 {
+  margin: 20px 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  opacity: 0.6;
+}
+
+.notes-count {
+  font-weight: 400;
+}
+
+.notes-group ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  cursor: default;
+}
+
+.note[aria-selected="true"] {
+  background: color-mix(in srgb, Highlight 22%, transparent);
+}
+
+.note input {
+  margin: 0;
+}
+
+.note-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note-done .note-text {
+  text-decoration: line-through;
+  opacity: 0.5;
+}
+
+.note-due,
+.note-tag {
+  flex: none;
+  font-size: 12px;
+  opacity: 0.65;
+}
+
+.note-tag {
+  color: #d93025;
+  opacity: 1;
+}
+
+.notes-empty {
+  margin-top: 64px;
+  text-align: center;
+  opacity: 0.7;
+}
+
+.notes-error {
+  color: #d93025;
+}
+
+.notes-help {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  padding: 8px;
+  text-align: center;
+  font-size: 12px;
+  opacity: 0.55;
+  background: Canvas;
+}
+
+kbd {
+  font-family: inherit;
+  font-size: 11px;
+  padding: 1px 4px;
+  border: 1px solid color-mix(in srgb, CanvasText 25%, transparent);
+  border-radius: 4px;
+}
+
+.note-edit {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 4px;
+  margin: -3px 0;
+  font: inherit;
+  color: inherit;
+  background: Canvas;
+  border: 1px solid Highlight;
+  border-radius: 4px;
+  outline: none;
+}
+
+.note-text {
+  cursor: text;
+}

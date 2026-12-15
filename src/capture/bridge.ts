@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { NOTES_CHANGED_EVENT } from "../domain/events";
 
 /** Hides the capture window (and, on macOS, returns focus to the previous app). */
 export function hideCapture(): Promise<void> {
@@ -30,4 +31,11 @@ export function onCaptureShown(callback: () => void): () => void {
     disposed = true;
     unlisteners.forEach((unlisten) => unlisten());
   };
+}
+
+/** Tells other windows (the main list) that notes changed. Never throws. */
+export function notifyNotesChanged(): void {
+  emit(NOTES_CHANGED_EVENT).catch((err: unknown) => {
+    console.warn("flow: could not send notes changed event", err);
+  });
 }

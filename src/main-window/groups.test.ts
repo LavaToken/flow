@@ -1,0 +1,76 @@
+// @vitest-environment node
+import { describe, expect, it } from "vitest";
+import type { Note } from "../domain/note";
+import { formatDue, groupNotes, noteLabel } from "./groups";
+
+let seq = 0;
+function note(overrides: Partial<Note> = {}): Note {
+  seq++;
+  return {
+    id: `n${seq}`,
+    raw_text: `raw ${seq}`,
+    title: `Title ${seq}`,
+    domain: "personal",
+    due: null,
+    due_confidence: "none",
+    status: "open",
+    enrichment_status: "done",
+    created_at: `2026-12-${String(10 + seq).padStart(2, "0")}T00:00:00.000Z`,
+    ...overrides,
+  };
+}
+
+describe("groupNotes", () => {
+  it("puts un-enriched notes first, then domains in order, skipping empty groups", () => {
+    const notes = [
+      note({ domain: "other" }),
+      note({ domain: null, title: null, enrichment_status: "pending" }),
+      note({ domain: "school" }),
+      note({ domain: null, title: null, enrichment_status: "failed" }),
+    ];
+    expect(groupNotes(notes).map((g) => [g.key, g.notes.length])).toEqual([
+      ["unsorted", 2],
+      ["school", 1],
+      ["other", 1],
+    ]);
+  });
+
+  it("orders open notes by due date then newest, with done notes last", () => {
+    const later = note({ due: "2026-12-20T17:00:00.000Z", due_confidence: "fuzzy" });
+    const sooner = note({ due: "2026-12-15T17:00:00.000Z", due_confidence: "fuzzy" });
+    const oldNoDue = note();
+    const newNoDue = note();
+    const done = note({ status: "done", due: "2026-12-01T00:00:00.000Z", due_confidence: "exact" });
+    const [group] = groupNotes([done, oldNoDue, later, newNoDue, sooner]);
+    expect(group?.notes).toEqual([sooner, later, newNoDue, oldNoDue, done]);
+  });
+
+  it("returns no groups for no notes", () => {
+    expect(groupNotes([])).toEqual([]);
+  });
+});
+
+describe("noteLabel", () => {
+  it("shows the title once enriched and the raw text before", () => {
+    expect(noteLabel(note({ title: "Call mom", raw_text: "call mom tmrw" }))).toBe("Call mom");
+    expect(
+      noteLabel(note({ title: null, domain: null, enrichment_status: "failed", raw_text: "asdf" })),
+    ).toBe("asdf");
+  });
+});
+
+describe("formatDue", () => {
+  const tz = "America/Los_Angeles";
+  it("shows the day for fuzzy dates and day plus time for exact ones", () => {
+    expect(
+      formatDue(note({ due: "2026-12-18T17:00:00.000Z", due_confidence: "fuzzy" }), tz, "en-US"),
+    ).toBe("Fri, Dec 18");
+    expect(
+      formatDue(note({ due: "2026-12-14T23:30:00.000Z", due_confidence: "exact" }), tz, "en-US"),
+    ).toBe("Mon, Dec 14, 3:30 PM");
+  });
+
+  it("returns null without a due date", () => {
+    expect(formatDue(note(), tz, "en-US")).toBeNull();
+  });
+});
