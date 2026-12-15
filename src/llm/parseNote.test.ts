@@ -134,6 +134,26 @@ describe("parseNote", () => {
 });
 
 describe("LLM output schema", () => {
+  it("applies the model's meridiem hint to a time written without am/pm", async () => {
+    const reply = (meridiem?: string) =>
+      JSON.stringify({ title: "Call Scott", domain: "career", ...(meridiem ? { meridiem } : {}) });
+    const parse = (r: string) =>
+      createParseNote(scripted(r).provider)("call scott at 3:30", NOW, TZ);
+
+    expect(await parse(reply("pm"))).toMatchObject({
+      ok: true,
+      note: { due: "2026-12-10T23:30:00.000Z", due_confidence: "exact" },
+    });
+    // No hint (or "none", or a model that leaves it out): chrono's own reading.
+    expect(await parse(reply("none"))).toEqual(await parse(reply()));
+  });
+
+  it("ignores the hint when the note says am or pm", async () => {
+    const reply = JSON.stringify({ title: "Call Scott", domain: "career", meridiem: "pm" });
+    const result = await createParseNote(scripted(reply).provider)("call scott at 9:30am", NOW, TZ);
+    expect(result).toMatchObject({ note: { due: "2026-12-11T17:30:00.000Z" } });
+  });
+
   it("JSON schema sent to the model matches the zod schema", () => {
     const { schema } = LLM_OUTPUT_JSON_SCHEMA;
     expect(Object.keys(schema.properties).sort()).toEqual(

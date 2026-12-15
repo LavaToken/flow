@@ -78,6 +78,44 @@ describe("extractDue", () => {
   });
 });
 
+describe("extractDue with a meridiem hint", () => {
+  // Saturday 2026-12-12, 19:56 in Los Angeles.
+  const EVENING = new Date("2026-12-13T03:56:00Z");
+  // Thursday 2026-12-10, 10:00 in Los Angeles.
+  const MORNING = new Date("2026-12-10T18:00:00Z");
+  const due = (text: string, now: Date, m?: "am" | "pm") => extractDue(text, now, LA, m).due;
+
+  it("moves an am/pm-less time to pm on the date chrono chose", () => {
+    expect(due("call scott tomorrow 3:30", EVENING)).toBe("2026-12-13T11:30:00.000Z");
+    expect(due("call scott tomorrow 3:30", EVENING, "pm")).toBe("2026-12-13T23:30:00.000Z");
+  });
+
+  it("uses today when the pm time is still ahead and no date was written", () => {
+    expect(due("call at 3:30", MORNING, "pm")).toBe("2026-12-10T23:30:00.000Z");
+    expect(due("call at 3:30", EVENING, "pm")).toBe("2026-12-13T23:30:00.000Z");
+  });
+
+  it("keeps a written weekday or date", () => {
+    // Thursday morning: "friday at 7" must stay on Friday, not today at 7pm.
+    expect(due("dinner with alex friday at 7", MORNING, "pm")).toBe("2026-12-12T03:00:00.000Z");
+    expect(due("dinner dec 20 at 7", MORNING, "pm")).toBe("2026-12-21T03:00:00.000Z");
+  });
+
+  it("can move noon-ish times to am", () => {
+    expect(due("lunch at 12:30", MORNING)).toBe("2026-12-10T20:30:00.000Z");
+    expect(due("feed cat 12:30 tomorrow", MORNING, "am")).toBe("2026-12-11T08:30:00.000Z");
+  });
+
+  it("never overrides an explicit am/pm or 24-hour time", () => {
+    expect(due("call at 3:30am", MORNING, "pm")).toBe(due("call at 3:30am", MORNING));
+    expect(due("call at 15:30", MORNING, "am")).toBe("2026-12-10T23:30:00.000Z");
+  });
+
+  it("keeps the hint from affecting day-only dates", () => {
+    expect(extractDue("due fri", MORNING, LA, "pm")).toEqual(extractDue("due fri", MORNING, LA));
+  });
+});
+
 describe("time zone helpers", () => {
   it("offsetMinutes reflects DST", () => {
     expect(offsetMinutes(new Date("2026-01-15T12:00:00Z"), LA)).toBe(-480);

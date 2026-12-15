@@ -1,0 +1,68 @@
+import { DOMAINS, type Domain, type Note } from "../domain/note";
+
+export type GroupKey = "unsorted" | Domain;
+
+export interface NoteGroup {
+  key: GroupKey;
+  label: string;
+  notes: Note[];
+}
+
+const LABELS: Record<GroupKey, string> = {
+  unsorted: "Unsorted",
+  school: "School",
+  career: "Career",
+  personal: "Personal",
+  other: "Other",
+};
+
+/** Not enriched yet (pending or failed): shown by raw text in "Unsorted". */
+export function isUnsorted(note: Note): boolean {
+  return note.enrichment_status !== "done" || note.domain === null;
+}
+
+/** Open notes first (soonest due, then newest); done notes last (newest first). */
+function compare(a: Note, b: Note): number {
+  if (a.status !== b.status) return a.status === "open" ? -1 : 1;
+  if (a.status === "open" && a.due !== b.due) {
+    if (a.due === null) return 1;
+    if (b.due === null) return -1;
+    return a.due < b.due ? -1 : 1;
+  }
+  return b.created_at.localeCompare(a.created_at);
+}
+
+/** "Unsorted" first, then each domain in DOMAINS order. Empty groups are left out. */
+export function groupNotes(notes: Note[]): NoteGroup[] {
+  const keys: GroupKey[] = ["unsorted", ...DOMAINS];
+  return keys
+    .map((key) => ({
+      key,
+      label: LABELS[key],
+      notes: notes
+        .filter((n) => (key === "unsorted" ? isUnsorted(n) : !isUnsorted(n) && n.domain === key))
+        .sort(compare),
+    }))
+    .filter((g) => g.notes.length > 0);
+}
+
+/** The text a note is listed under: its title (from enrichment or the user), else what was typed. */
+export function noteLabel(note: Note): string {
+  return note.title ?? note.raw_text;
+}
+
+/**
+ * Short due label in `tz`: "Fri, Dec 18" for a day (fuzzy), plus the time
+ * when the note named one (exact). Null when there is no due date.
+ */
+export function formatDue(note: Note, tz: string, locale?: string): string | null {
+  if (note.due === null || note.due_confidence === "none") return null;
+  const options: Intl.DateTimeFormatOptions = {
+    timeZone: tz,
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    ...(note.due_confidence === "exact" ? { hour: "numeric", minute: "2-digit" } : {}),
+  };
+  return new Intl.DateTimeFormat(locale, options).format(new Date(note.due));
+}

@@ -1,10 +1,15 @@
 mod capture;
 mod db;
 mod llm_env;
+mod main_window;
+mod notifications;
+mod settings;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
+        .manage(notifications::Scheduler::default())
         .plugin(
             tauri_plugin_sql::Builder::default()
                 .add_migrations(db::DB_URL, db::migrations())
@@ -12,15 +17,30 @@ pub fn run() {
         )
         .setup(|app| {
             #[cfg(desktop)]
-            register_capture_shortcut(app.handle())?;
+            {
+                register_capture_shortcut(app.handle())?;
+                main_window::setup_tray(app.handle())?;
+            }
             Ok(())
         })
+        .on_window_event(main_window::on_window_event)
         .invoke_handler(tauri::generate_handler![
             capture::hide_capture,
-            llm_env::llm_env
+            llm_env::llm_env,
+            settings::create_settings,
+            notifications::set_notification_schedule
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_app, _event| {
+            // Clicking the dock icon reopens the main window after it was closed.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event
+                && let Err(err) = main_window::show(_app)
+            {
+                eprintln!("flow: failed to show main window: {err}");
+            }
+        });
 }
 
 #[cfg(desktop)]

@@ -1,4 +1,4 @@
-import type { Note } from "../domain/note";
+import type { Note, NoteStatus } from "../domain/note";
 import type { ParsedNote } from "../domain/parser";
 import type { SqlDriver } from "./driver";
 
@@ -26,11 +26,19 @@ export interface NotesRepository {
   listUnenriched(): Promise<Note[]>;
   /**
    * Writes the parsed fields and sets enrichment_status = 'done'. Never touches
-   * raw_text. Does nothing if the note is gone or already done.
+   * raw_text, and keeps a title the user already set. Does nothing if the note
+   * is gone or already done.
    */
   completeEnrichment(id: string, parsed: ParsedNote): Promise<void>;
   /** Sets enrichment_status = 'failed' unless the note is already done. Never touches raw_text. */
   failEnrichment(id: string): Promise<void>;
+  /** Marks a note done or reopens it. Touches only `status`. */
+  setStatus(id: string, status: NoteStatus): Promise<void>;
+  /**
+   * Sets the title the user typed (trimmed). Never touches raw_text. A later
+   * enrichment keeps it. Throws EmptyNoteError for a blank title.
+   */
+  setTitle(id: string, title: string): Promise<void>;
 }
 
 export function createNotesRepository(db: SqlDriver): NotesRepository {
@@ -90,10 +98,21 @@ export function createNotesRepository(db: SqlDriver): NotesRepository {
     async completeEnrichment(id, parsed) {
       await db.execute(
         `UPDATE notes
-         SET title = ?, domain = ?, due = ?, due_confidence = ?, enrichment_status = 'done'
+         SET title = COALESCE(title, ?), domain = ?, due = ?, due_confidence = ?,
+             enrichment_status = 'done'
          WHERE id = ? AND enrichment_status != 'done'`,
         [parsed.title, parsed.domain, parsed.due, parsed.due_confidence, id],
       );
+    },
+
+    async setTitle(id, title) {
+      const text = title.trim();
+      if (text.length === 0) throw new EmptyNoteError();
+      await db.execute("UPDATE notes SET title = ? WHERE id = ?", [text, id]);
+    },
+
+    async setStatus(id, status) {
+      await db.execute("UPDATE notes SET status = ? WHERE id = ?", [status, id]);
     },
 
     async failEnrichment(id) {

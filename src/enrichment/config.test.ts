@@ -28,6 +28,7 @@ describe("providerConfigFromLlmEnv", () => {
       providerConfigFromLlmEnv({
         env: { FLOW_LLM_MODEL: "qwen3" },
         dotenv: "FLOW_LLM_MODEL=llama3.2\nFLOW_LLM_BASE_URL=http://localhost:1234/v1\n",
+        settings: null,
       }),
     ).toEqual({
       provider: "openai-compatible",
@@ -39,7 +40,9 @@ describe("providerConfigFromLlmEnv", () => {
   });
 
   it("throws when nothing is configured", () => {
-    expect(() => providerConfigFromLlmEnv({ env: {}, dotenv: null })).toThrow(/FLOW_LLM_MODEL/);
+    expect(() => providerConfigFromLlmEnv({ env: {}, dotenv: null, settings: null })).toThrow(
+      /FLOW_LLM_MODEL/,
+    );
   });
 
   it("lets the Anthropic SDK run in the webview and falls back to ANTHROPIC_API_KEY", () => {
@@ -47,6 +50,7 @@ describe("providerConfigFromLlmEnv", () => {
       providerConfigFromLlmEnv({
         env: { ANTHROPIC_API_KEY: "sk-ant" },
         dotenv: "FLOW_LLM_PROVIDER=anthropic\n",
+        settings: null,
       }),
     ).toMatchObject({ provider: "anthropic", apiKey: "sk-ant", dangerouslyAllowBrowser: true });
   });
@@ -56,7 +60,35 @@ describe("providerConfigFromLlmEnv", () => {
       providerConfigFromLlmEnv({
         env: { ANTHROPIC_API_KEY: "a", FLOW_LLM_API_KEY: "b", FLOW_LLM_PROVIDER: "anthropic" },
         dotenv: null,
+        settings: null,
       }),
     ).toMatchObject({ apiKey: "b" });
+  });
+
+  it("reads settings.json, with .env.local and env vars overriding it", () => {
+    const settings = JSON.stringify({
+      llm: { base_url: "http://localhost:11434/v1", model: "llama3.2:latest", timeout_ms: 5000 },
+    });
+    expect(providerConfigFromLlmEnv({ env: {}, dotenv: null, settings })).toEqual({
+      provider: "openai-compatible",
+      baseUrl: "http://localhost:11434/v1",
+      apiKey: undefined,
+      model: "llama3.2:latest",
+      responseFormat: "json_schema",
+      timeoutMs: 5000,
+    });
+    expect(
+      providerConfigFromLlmEnv({
+        env: { FLOW_LLM_MODEL: "from-env" },
+        dotenv: "FLOW_LLM_BASE_URL=http://localhost:1234/v1",
+        settings,
+      }),
+    ).toMatchObject({ baseUrl: "http://localhost:1234/v1", model: "from-env", timeoutMs: 5000 });
+  });
+
+  it("rejects an invalid settings.json", () => {
+    expect(() => providerConfigFromLlmEnv({ env: {}, dotenv: null, settings: "{" })).toThrow(
+      "settings.json is not valid JSON",
+    );
   });
 });

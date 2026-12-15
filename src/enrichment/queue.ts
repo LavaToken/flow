@@ -18,6 +18,8 @@ export interface EnrichmentQueueDeps {
   timeZone: () => string;
   sleep?: (ms: number) => Promise<void>;
   log?: (message: string) => void;
+  /** Called after a note is marked done or failed. */
+  onChange?: (id: string) => void;
   maxAttempts?: number;
   baseDelayMs?: number;
   maxDelayMs?: number;
@@ -65,12 +67,14 @@ export function createEnrichmentQueue(deps: EnrichmentQueueDeps): EnrichmentQueu
       );
       if (result.ok) {
         await deps.notes.completeEnrichment(id, result.note);
+        deps.onChange?.(id);
         return;
       }
       const retry = result.reason === "provider_error" && attempt < maxAttempts;
       log(`note ${id} attempt ${attempt}: ${result.reason}: ${result.message}`);
       if (!retry) {
         await deps.notes.failEnrichment(id);
+        deps.onChange?.(id);
         return;
       }
       await sleep(backoffDelay(attempt, baseDelayMs, maxDelayMs));

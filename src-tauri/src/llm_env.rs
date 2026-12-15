@@ -1,9 +1,13 @@
 //! Hands the LLM provider settings to the webview, which cannot read the
-//! process environment. Uses the same sources as `npm run parse`: `FLOW_LLM_*`
-//! environment variables and a `.env.local` file. M6 replaces this with settings.
+//! process environment or files: `FLOW_LLM_*` environment variables and a
+//! `.env.local` file (the same sources as `npm run parse`), plus the app's
+//! `settings.json`.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use tauri::{AppHandle, Runtime};
+
+use crate::settings;
 
 /// Environment variables passed through. `ANTHROPIC_API_KEY` is the Anthropic
 /// SDK's usual key, which the SDK cannot read itself inside a webview.
@@ -16,10 +20,12 @@ pub struct LlmEnv {
     env: HashMap<String, String>,
     /// Raw contents of the first `.env.local` found, parsed by the frontend.
     dotenv: Option<String>,
+    /// Raw contents of settings.json, or None if it doesn't exist yet.
+    settings: Option<String>,
 }
 
 #[tauri::command]
-pub fn llm_env() -> LlmEnv {
+pub fn llm_env<R: Runtime>(app: AppHandle<R>) -> LlmEnv {
     LlmEnv {
         env: filter_env(std::env::vars()),
         dotenv: std::env::current_dir()
@@ -32,6 +38,7 @@ pub fn llm_env() -> LlmEnv {
                     None
                 }
             }),
+        settings: settings::path(&app).and_then(|path| settings::read(&path)),
     }
 }
 

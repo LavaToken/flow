@@ -1,5 +1,5 @@
 import type { ParseNote, ParseResult } from "../domain/parser";
-import { extractDue } from "./dates";
+import { assertValidTimeZone, extractDue } from "./dates";
 import { buildMessages, buildRetryMessages } from "./prompt";
 import type { LlmProvider } from "./provider";
 import { LLM_OUTPUT_JSON_SCHEMA, LlmOutputSchema, type LlmOutput } from "./schema";
@@ -36,9 +36,8 @@ function stripCodeFence(reply: string): string {
  */
 export function createParseNote(provider: LlmProvider): ParseNote {
   return async (text, now, tz): Promise<ParseResult> => {
-    let due;
     try {
-      due = extractDue(text, now, tz);
+      assertValidTimeZone(tz);
     } catch (err) {
       return {
         ok: false,
@@ -65,6 +64,8 @@ export function createParseNote(provider: LlmProvider): ParseNote {
 
       const result = validate(reply);
       if (result.ok) {
+        const { meridiem } = result.value;
+        const due = extractDue(text, now, tz, meridiem === "none" ? undefined : meridiem);
         return {
           ok: true,
           note: {
