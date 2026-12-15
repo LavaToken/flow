@@ -1,4 +1,5 @@
 import type { NotesRepository } from "../db/notes";
+import type { ParseNote } from "../domain/parser";
 import { createParseNote, createProvider, describeProvider, type ProviderConfig } from "../llm";
 import { providerConfigFromLlmEnv, type LlmEnv } from "./config";
 import { OLLAMA_URL, pickOllamaModel } from "./ollama";
@@ -52,40 +53,89 @@ async function firstRunSettings(
   return text;
 }
 
+/** Background enrichment, with a provider that can change while the app runs. */
+export interface Enrichment {
+  /** False while no provider is configured; saved notes then wait as `pending`. */
+  readonly enabled: boolean;
+  /** Queues a saved note (ignored while disabled; it is picked up on a later start or reload). */
+  enqueue(id: string): void;
+  /**
+   * Rereads the provider settings (after the settings screen saves), switches
+   * provider, and retries `pending` and `failed` notes. Keeps the current
+   * provider if the new settings can't be loaded.
+   */
+  reload(): Promise<void>;
+  /** Resolves once queued notes are done (for tests). */
+  idle(): Promise<void>;
+}
+
 /**
  * Builds the queue from the configured provider and resumes unfinished notes.
- * Returns null when no provider can be configured: notes then stay `pending`
- * and are picked up on a later start.
+ * With no provider, notes stay `pending` until a later start or `reload()`.
  */
-export async function startEnrichment(deps: StartEnrichmentDeps): Promise<EnrichmentQueue | null> {
+export async function startEnrichment(deps: StartEnrichmentDeps): Promise<Enrichment> {
   const log = deps.log ?? ((m: string) => console.warn(`flow enrichment: ${m}`));
+  let parseNote: ParseNote | null = null;
+  let queue: EnrichmentQueue | null = null;
 
-  let config: ProviderConfig;
-  try {
+  async function loadConfig(firstRun: boolean): Promise<ProviderConfig> {
     const env = await deps.loadLlmEnv();
     try {
-      config = providerConfigFromLlmEnv(env);
+      return providerConfigFromLlmEnv(env);
     } catch (err) {
       // Only probe on a true first run: an existing settings.json that fails
       // to load is the user's to fix, never something to replace.
-      if (env.settings !== null) throw err;
+      if (!firstRun || env.settings !== null) throw err;
       const settings = await firstRunSettings(deps, log);
       if (settings === null) throw err;
-      config = providerConfigFromLlmEnv({ ...env, settings });
+      return providerConfigFromLlmEnv({ ...env, settings });
     }
-  } catch (err) {
-    log(`disabled: ${message(err)}`);
-    return null;
   }
 
-  const queue = createEnrichmentQueue({
-    notes: deps.notes,
-    parseNote: createParseNote(createProvider(config)),
-    timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
-    log,
-    ...(deps.onChange ? { onChange: deps.onChange } : {}),
-  });
-  const resumed = await queue.resume();
-  log(`using ${describeProvider(config)}; resumed ${resumed} note(s)`);
-  return queue;
+  async function switchTo(config: ProviderConfig) {
+    parseNote = createParseNote(createProvider(config));
+    queue ??= createEnrichmentQueue({
+      notes: deps.notes,
+      // Always the current provider, so a reload applies to notes already queued.
+      parseNote: (text, now, tz) =>
+        parseNote
+          ? parseNote(text, now, tz)
+          : Promise.resolve({
+              ok: false,
+              reason: "provider_error",
+              message: "no provider",
+              attempts: 0,
+            }),
+      timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+      log,
+      ...(deps.onChange ? { onChange: deps.onChange } : {}),
+    });
+    const resumed = await queue.resume();
+    log(`using ${describeProvider(config)}; resumed ${resumed} note(s)`);
+  }
+
+  try {
+    await switchTo(await loadConfig(true));
+  } catch (err) {
+    log(`disabled: ${message(err)}`);
+  }
+
+  return {
+    get enabled() {
+      return queue !== null;
+    },
+    enqueue(id) {
+      queue?.enqueue(id);
+    },
+    async reload() {
+      try {
+        await switchTo(await loadConfig(false));
+      } catch (err) {
+        log(`kept the current provider; new settings failed: ${message(err)}`);
+      }
+    },
+    async idle() {
+      await queue?.idle();
+    },
+  };
 }

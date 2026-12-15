@@ -6,7 +6,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 /// Window label, as declared in `tauri.conf.json`.
 pub const WINDOW_LABEL: &str = "capture";
 
-/// Default global shortcut. M6 makes this user-configurable.
+/// Default global shortcut. The user can pick another in settings (see hotkey.rs).
 pub const DEFAULT_SHORTCUT: &str = "CmdOrCtrl+Shift+Space";
 
 /// Event the frontend listens for to focus the input after the window is shown.

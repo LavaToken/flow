@@ -102,19 +102,45 @@ kbd {
   border-radius: 4px;
 }
 
+/* Edits in place: same font, size and position as .note-text, so only the caret shows. */
 .note-edit {
   flex: 1;
   min-width: 0;
-  padding: 2px 4px;
-  margin: -3px 0;
+  padding: 0;
+  margin: 0;
   font: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
   color: inherit;
-  background: Canvas;
-  border: 1px solid Highlight;
-  border-radius: 4px;
+  background: transparent;
+  border: none;
+  border-radius: 0;
   outline: none;
+  box-shadow: none;
+  appearance: none;
+  -webkit-appearance: none;
 }
 
 .note-text {
   cursor: text;
+}
+
+.notes-settings {
+  position: fixed;
+  top: 10px;
+  right: 12px;
+  padding: 2px 6px;
+  font-size: 16px;
+  line-height: 1;
+  color: inherit;
+  background: none;
+  border: none;
+  border-radius: 4px;
+  opacity: 0.5;
+  cursor: default;
+}
+
+.notes-settings:hover {
+  opacity: 0.9;
+  background: color-mix(in srgb, CanvasText 8%, transparent);
 }

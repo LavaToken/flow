@@ -5,7 +5,7 @@ import { createTestDriver } from "../test/sqliteDriver";
 import type { LlmEnv } from "./config";
 import { startEnrichment, type StartEnrichmentDeps } from "./start";
 
-const EMPTY: LlmEnv = { env: {}, dotenv: null, settings: null };
+const EMPTY: LlmEnv = { env: {}, dotenv: null, settings: null, api_keys: {} };
 
 function setup(overrides: Partial<StartEnrichmentDeps> = {}) {
   const notes = createNotesRepository(createTestDriver().driver);
@@ -28,7 +28,7 @@ describe("startEnrichment", () => {
     const { deps, detectOllama, createSettings } = setup({
       loadLlmEnv: async () => ({ ...EMPTY, dotenv: "FLOW_LLM_MODEL=llama3.2" }),
     });
-    expect(await startEnrichment(deps)).not.toBeNull();
+    expect((await startEnrichment(deps)).enabled).toBe(true);
     expect(detectOllama).not.toHaveBeenCalled();
     expect(createSettings).not.toHaveBeenCalled();
   });
@@ -38,7 +38,7 @@ describe("startEnrichment", () => {
       detectOllama: async () => ({ models: ["nomic-embed-text:latest", "llama3.2:latest"] }),
     });
 
-    expect(await startEnrichment(deps)).not.toBeNull();
+    expect((await startEnrichment(deps)).enabled).toBe(true);
     expect(createSettings).toHaveBeenCalledTimes(1);
     expect(JSON.parse(createSettings.mock.calls[0]?.[0] ?? "")).toEqual({
       llm: {
@@ -57,7 +57,7 @@ describe("startEnrichment", () => {
       detectOllama: async () => ({ models: ["llama3.2:latest"] }),
       createSettings: () => Promise.reject(new Error("read-only")),
     });
-    expect(await startEnrichment(deps)).not.toBeNull();
+    expect((await startEnrichment(deps)).enabled).toBe(true);
     expect(log).toHaveBeenCalledWith(expect.stringContaining("could not save settings.json"));
   });
 
@@ -65,7 +65,7 @@ describe("startEnrichment", () => {
     const { deps, notes, log, createSettings } = setup();
     await notes.create("call mom", { id: "n1" });
 
-    expect(await startEnrichment(deps)).toBeNull();
+    expect((await startEnrichment(deps)).enabled).toBe(false);
     expect(createSettings).not.toHaveBeenCalled();
     expect(log).toHaveBeenCalledWith(expect.stringMatching(/^disabled: .*FLOW_LLM_MODEL/));
     expect((await notes.get("n1"))?.enrichment_status).toBe("pending");
@@ -75,7 +75,7 @@ describe("startEnrichment", () => {
     const { deps, createSettings } = setup({
       detectOllama: async () => ({ models: ["nomic-embed-text:latest"] }),
     });
-    expect(await startEnrichment(deps)).toBeNull();
+    expect((await startEnrichment(deps)).enabled).toBe(false);
     expect(createSettings).not.toHaveBeenCalled();
   });
 
@@ -84,7 +84,7 @@ describe("startEnrichment", () => {
       loadLlmEnv: async () => ({ ...EMPTY, settings: `{"llm":{"model":""}}` }),
       detectOllama: async () => ({ models: ["llama3.2:latest"] }),
     });
-    expect(await startEnrichment(deps)).toBeNull();
+    expect((await startEnrichment(deps)).enabled).toBe(false);
     expect(detectOllama).not.toHaveBeenCalled();
     expect(createSettings).not.toHaveBeenCalled();
     expect(log).toHaveBeenCalledWith(
@@ -94,6 +94,30 @@ describe("startEnrichment", () => {
 
   it("returns null when the settings can't be loaded", async () => {
     const { deps } = setup({ loadLlmEnv: () => Promise.reject(new Error("no ipc")) });
-    expect(await startEnrichment(deps)).toBeNull();
+    expect((await startEnrichment(deps)).enabled).toBe(false);
+  });
+
+  it("reload switches on a provider saved later", async () => {
+    let env: LlmEnv = EMPTY;
+    const { deps, detectOllama } = setup({ loadLlmEnv: async () => env });
+    const enrichment = await startEnrichment(deps);
+    expect(enrichment.enabled).toBe(false);
+    expect(detectOllama).toHaveBeenCalledTimes(1);
+
+    env = { ...EMPTY, settings: JSON.stringify({ llm: { model: "m", base_url: "http://x/v1" } }) };
+    await enrichment.reload();
+    expect(enrichment.enabled).toBe(true);
+    // A reload never probes or writes first-run settings.
+    expect(detectOllama).toHaveBeenCalledTimes(1);
+  });
+
+  it("reload keeps the current provider when the new settings are broken", async () => {
+    let env: LlmEnv = { ...EMPTY, dotenv: "FLOW_LLM_MODEL=llama3.2" };
+    const { deps, log } = setup({ loadLlmEnv: async () => env });
+    const enrichment = await startEnrichment(deps);
+    env = { ...EMPTY, settings: "{" };
+    await enrichment.reload();
+    expect(enrichment.enabled).toBe(true);
+    expect(log).toHaveBeenCalledWith(expect.stringMatching(/^kept the current provider/));
   });
 });

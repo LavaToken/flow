@@ -50,7 +50,8 @@ Table `notes` (see `src-tauri/migrations/`):
   time with no am/pm, it answers `am`, `pm` or `none`, and chrono-node uses that to
   compute the instant. An explicit am/pm or 24-hour time always wins.
 - **Local-first, no telemetry by default.** Notes live in a local SQLite file. Nothing
-  leaves the machine except calls to the LLM endpoint the user configures.
+  leaves the machine except calls to the LLM endpoint the user configures, and a check
+  for a new app version on the project's GitHub releases.
 
 ## Milestones
 

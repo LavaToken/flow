@@ -1,0 +1,423 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { findOverrides, parseDotenv, type LlmEnv, type Override } from "../enrichment/config";
+import {
+  parseSettings,
+  serializeSettings,
+  type ProviderName,
+  type Settings,
+} from "../enrichment/settings";
+import {
+  applyForm,
+  formFromSettings,
+  modelPlaceholder,
+  validateForm,
+  type SettingsForm,
+} from "./form";
+import { acceleratorFromKeyPress, DEFAULT_HOTKEY, formatHotkey } from "./hotkey";
+import "./settings.css";
+
+/** Everything the screen shows, read fresh each time it opens. */
+export interface SettingsSnapshot {
+  llmEnv: LlmEnv;
+  /** The capture hotkey in use, or null if none could be registered. */
+  hotkey: string | null;
+  /** Whether flow opens at login, or null if the OS couldn't say. */
+  launchAtLogin: boolean | null;
+}
+
+export interface SettingsWindowProps {
+  load: () => Promise<SettingsSnapshot>;
+  saveSettings: (contents: string) => Promise<void>;
+  setApiKey: (provider: ProviderName, key: string) => Promise<void>;
+  deleteApiKey: (provider: ProviderName) => Promise<void>;
+  setHotkey: (accelerator: string) => Promise<void>;
+  suspendHotkey: (suspended: boolean) => Promise<void>;
+  setLaunchAtLogin: (enabled: boolean) => Promise<void>;
+  /** Tells enrichment and the main window to reread settings. */
+  notifyChanged: () => void;
+  /** Subscribes to "the window was opened again"; returns an unsubscribe function. */
+  onShown: (callback: () => void) => () => void;
+  /** Local Ollama models, offered as suggestions for the model field. */
+  listModels?: () => Promise<string[]>;
+}
+
+const PROVIDER_LABELS: Record<ProviderName, string> = {
+  "openai-compatible": "OpenAI-compatible (Ollama, LM Studio, OpenAI, OpenRouter)",
+  anthropic: "Anthropic (Claude)",
+};
+
+const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+function OverrideNote({
+  override,
+  value,
+}: {
+  override: Override | undefined;
+  value?: string | undefined;
+}) {
+  if (!override) return null;
+  const where = override.source === "env" ? "an environment variable" : ".env.local";
+  return (
+    <p className="settings-note">
+      In use: {override.variable} from {where}
+      {value ? ` (${value})` : ""}, which overrides this setting.
+    </p>
+  );
+}
+
+export function SettingsWindow(props: SettingsWindowProps) {
+  const { load, onShown, listModels } = props;
+  const [snapshot, setSnapshot] = useState<SettingsSnapshot | null>(null);
+  const [settings, setSettings] = useState<Settings>({});
+  const [fileError, setFileError] = useState<string | null>(null);
+  const [form, setForm] = useState<SettingsForm>(formFromSettings({}));
+  /** The form as loaded, to tell whether anything changed. */
+  const [initial, setInitial] = useState<SettingsForm>(formFromSettings({}));
+  const [apiKey, setApiKeyInput] = useState("");
+  const [recording, setRecording] = useState(false);
+  const [models, setModels] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const apply = useCallback((next: SettingsSnapshot) => {
+    let parsed: Settings = {};
+    let problem: string | null = null;
+    if (next.llmEnv.settings !== null) {
+      try {
+        parsed = parseSettings(next.llmEnv.settings);
+      } catch (err) {
+        problem = message(err);
+      }
+    }
+    setSnapshot(next);
+    setSettings(parsed);
+    setFileError(problem);
+    // Show the hotkey actually in use (the saved one may have failed to register).
+    const loaded = {
+      ...formFromSettings(parsed),
+      ...(next.hotkey ? { hotkey: next.hotkey } : {}),
+    };
+    setForm(loaded);
+    setInitial(loaded);
+    setApiKeyInput("");
+  }, []);
+
+  const reload = useCallback(
+    () =>
+      load().then(apply, (err: unknown) => {
+        setError(`Couldn't load settings: ${message(err)}`);
+      }),
+    [load, apply],
+  );
+
+  useEffect(() => {
+    load().then(apply, (err: unknown) => {
+      setError(`Couldn't load settings: ${message(err)}`);
+    });
+    return onShown(() => {
+      setStatus(null);
+      setError(null);
+      void reload();
+    });
+  }, [load, apply, reload, onShown]);
+
+  useEffect(() => {
+    listModels?.().then(setModels, () => setModels([]));
+  }, [listModels]);
+
+  const { suspendHotkey } = props;
+  const stopRecording = useCallback(() => {
+    setRecording(false);
+    void suspendHotkey(false).catch((err: unknown) => setError(message(err)));
+  }, [suspendHotkey]);
+
+  useEffect(() => {
+    if (!recording) return;
+    function onKeyDown(event: KeyboardEvent) {
+      event.preventDefault();
+      event.stopPropagation();
+      const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
+      if (event.key === "Escape" && plain) {
+        stopRecording();
+        return;
+      }
+      const accelerator = acceleratorFromKeyPress(event);
+      if (!accelerator) return;
+      setForm((f) => ({ ...f, hotkey: accelerator }));
+      stopRecording();
+    }
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("blur", stopRecording);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("blur", stopRecording);
+    };
+  }, [recording, stopRecording]);
+
+  function startRecording() {
+    setError(null);
+    setRecording(true);
+    void suspendHotkey(true).catch((err: unknown) => setError(message(err)));
+  }
+
+  const overrides = useMemo(
+    () => (snapshot ? findOverrides(snapshot.llmEnv, form.provider) : {}),
+    [snapshot, form.provider],
+  );
+  const overrideValue = (o: Override | undefined) => {
+    if (!o || !snapshot) return undefined;
+    const source =
+      o.source === "env" ? snapshot.llmEnv.env : parseDotenv(snapshot.llmEnv.dotenv ?? "");
+    return source[o.variable];
+  };
+  const hasStoredKey = snapshot ? Boolean(snapshot.llmEnv.api_keys[form.provider]) : false;
+  const hotkeyChanged = form.hotkey !== snapshot?.hotkey;
+  const dirty =
+    JSON.stringify(form) !== JSON.stringify(initial) || apiKey.trim() !== "" || hotkeyChanged;
+
+  async function save(event: { preventDefault(): void }) {
+    event.preventDefault();
+    setStatus(null);
+    setError(null);
+    const problem = validateForm(form);
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    if (fileError) {
+      setError(`Fix settings.json first: ${fileError}`);
+      return;
+    }
+    setBusy(true);
+    const previousHotkey = snapshot?.hotkey ?? null;
+    try {
+      if (hotkeyChanged) {
+        try {
+          await props.setHotkey(form.hotkey);
+        } catch (err) {
+          throw new Error(
+            `Couldn't use ${formatHotkey(form.hotkey)}: ${message(err)}. Another app may own it.`,
+            { cause: err },
+          );
+        }
+      }
+      try {
+        await props.saveSettings(serializeSettings(applyForm(settings, form)));
+      } catch (err) {
+        if (hotkeyChanged && previousHotkey) await props.setHotkey(previousHotkey).catch(() => {});
+        throw new Error(`Couldn't save settings: ${message(err)}`, { cause: err });
+      }
+      if (apiKey.trim()) {
+        try {
+          await props.setApiKey(form.provider, apiKey.trim());
+        } catch (err) {
+          throw new Error(`Settings saved, but the API key wasn't: ${message(err)}`, {
+            cause: err,
+          });
+        }
+      }
+      setStatus("Saved.");
+    } catch (err) {
+      setError(message(err));
+    } finally {
+      props.notifyChanged();
+      await reload();
+      setBusy(false);
+    }
+  }
+
+  async function removeKey() {
+    setStatus(null);
+    setError(null);
+    try {
+      await props.deleteApiKey(form.provider);
+      props.notifyChanged();
+      setStatus("API key removed.");
+    } catch (err) {
+      setError(message(err));
+    }
+    await reload();
+  }
+
+  async function toggleLaunchAtLogin(enabled: boolean) {
+    setStatus(null);
+    setError(null);
+    try {
+      await props.setLaunchAtLogin(enabled);
+      setSnapshot((s) => (s ? { ...s, launchAtLogin: enabled } : s));
+    } catch (err) {
+      setError(message(err));
+    }
+  }
+
+  if (!snapshot) {
+    return (
+      <main className="settings">
+        {error && (
+          <p className="settings-error" role="alert">
+            {error}
+          </p>
+        )}
+      </main>
+    );
+  }
+
+  const isOpenAI = form.provider === "openai-compatible";
+  return (
+    <main className="settings">
+      <form onSubmit={(e) => void save(e)}>
+        {fileError && (
+          <p className="settings-error" role="alert">
+            settings.json has a problem, so flow can&apos;t save over it: {fileError}
+          </p>
+        )}
+
+        <fieldset>
+          <legend>Language model</legend>
+          <label>
+            Provider
+            <select
+              value={form.provider}
+              onChange={(e) => setForm({ ...form, provider: e.target.value as ProviderName })}
+            >
+              {Object.entries(PROVIDER_LABELS).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <OverrideNote override={overrides.provider} value={overrideValue(overrides.provider)} />
+
+          {isOpenAI && (
+            <>
+              <label>
+                Base URL
+                <input
+                  type="url"
+                  value={form.base_url}
+                  placeholder="http://localhost:11434/v1"
+                  spellCheck={false}
+                  onChange={(e) => setForm({ ...form, base_url: e.target.value })}
+                />
+              </label>
+              <OverrideNote
+                override={overrides.base_url}
+                value={overrideValue(overrides.base_url)}
+              />
+            </>
+          )}
+
+          <label>
+            Model
+            <input
+              value={form.model}
+              placeholder={modelPlaceholder(form.provider)}
+              spellCheck={false}
+              list={isOpenAI && models.length > 0 ? "settings-models" : undefined}
+              onChange={(e) => setForm({ ...form, model: e.target.value })}
+            />
+          </label>
+          {isOpenAI && models.length > 0 && (
+            <datalist id="settings-models">
+              {models.map((m) => (
+                <option key={m} value={m} />
+              ))}
+            </datalist>
+          )}
+          <OverrideNote override={overrides.model} value={overrideValue(overrides.model)} />
+
+          <label>
+            API key
+            <input
+              type="password"
+              value={apiKey}
+              autoComplete="off"
+              spellCheck={false}
+              placeholder={
+                hasStoredKey
+                  ? "Saved in the keychain. Type to replace it."
+                  : isOpenAI
+                    ? "Not needed for Ollama or LM Studio"
+                    : "sk-ant-…"
+              }
+              onChange={(e) => setApiKeyInput(e.target.value)}
+            />
+          </label>
+          {hasStoredKey && (
+            <p className="settings-note">
+              A key for this provider is saved in the keychain.{" "}
+              <button type="button" className="settings-link" onClick={() => void removeKey()}>
+                Remove it
+              </button>
+            </p>
+          )}
+          {/* Never show an overriding key's value. */}
+          <OverrideNote override={overrides.api_key} />
+        </fieldset>
+
+        <fieldset>
+          <legend>Capture</legend>
+          <div className="settings-row">
+            <span>Shortcut</span>
+            {recording ? (
+              <span className="settings-recording" role="status">
+                Press the new shortcut… (Esc cancels)
+              </span>
+            ) : (
+              <>
+                <kbd>{formatHotkey(form.hotkey)}</kbd>
+                <button type="button" onClick={startRecording}>
+                  Change…
+                </button>
+                {form.hotkey !== DEFAULT_HOTKEY && (
+                  <button
+                    type="button"
+                    className="settings-link"
+                    onClick={() => setForm({ ...form, hotkey: DEFAULT_HOTKEY })}
+                  >
+                    Use default
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+          {snapshot.hotkey === null && (
+            <p className="settings-note settings-warning">
+              No capture shortcut is active: another app may be using it. Pick a different one.
+            </p>
+          )}
+        </fieldset>
+
+        <fieldset>
+          <legend>Startup</legend>
+          <label className="settings-check">
+            <input
+              type="checkbox"
+              checked={snapshot.launchAtLogin ?? false}
+              disabled={snapshot.launchAtLogin === null}
+              onChange={(e) => void toggleLaunchAtLogin(e.target.checked)}
+            />
+            Open flow at login (in the background)
+          </label>
+        </fieldset>
+
+        <footer className="settings-footer">
+          <span className="settings-status" role="status">
+            {error ? (
+              <span className="settings-error" role="alert">
+                {error}
+              </span>
+            ) : (
+              status
+            )}
+          </span>
+          <button type="submit" disabled={busy || !dirty || fileError !== null}>
+            Save
+          </button>
+        </footer>
+      </form>
+    </main>
+  );
+}

@@ -12,6 +12,9 @@ dist
 dist-ssr
 *.local
 
+# Updater signing key. The public key is in tauri.conf.json.
+*.key
+
 # Secrets. .env.example stays tracked.
 .env
 .env.*

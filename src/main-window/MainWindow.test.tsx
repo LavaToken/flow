@@ -205,4 +205,36 @@ describe("MainWindow", () => {
     );
     expect(await screen.findByRole("alert")).toHaveTextContent("database is locked");
   });
+
+  it("shows the configured hotkey and opens settings from the gear or Ctrl+,", async () => {
+    const user = userEvent.setup();
+    const openSettings = vi.fn();
+    render(
+      <MainWindow
+        loadNotes={async () => []}
+        setStatus={async () => {}}
+        setTitle={async () => {}}
+        onNotesChanged={() => () => {}}
+        hotkey="CmdOrCtrl+Alt+KeyN"
+        openSettings={openSettings}
+      />,
+    );
+    expect(await screen.findByText("Ctrl+Alt+N")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    await user.keyboard("{Control>},{/Control}");
+    expect(openSettings).toHaveBeenCalledTimes(2);
+  });
+
+  it("points to settings when no hotkey is registered", async () => {
+    render(
+      <MainWindow
+        loadNotes={async () => []}
+        setStatus={async () => {}}
+        setTitle={async () => {}}
+        onNotesChanged={() => () => {}}
+        hotkey={null}
+      />,
+    );
+    expect(await screen.findByText(/Pick a capture shortcut in Settings/)).toBeInTheDocument();
+  });
 });

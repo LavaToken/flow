@@ -1,25 +1,42 @@
 mod capture;
 mod db;
+#[cfg(desktop)]
+mod hotkey;
+mod keychain;
 mod llm_env;
+#[cfg(desktop)]
+mod login;
 mod main_window;
 mod notifications;
 mod settings;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .manage(notifications::Scheduler::default())
         .plugin(
             tauri_plugin_sql::Builder::default()
                 .add_migrations(db::DB_URL, db::migrations())
                 .build(),
-        )
+        );
+    #[cfg(desktop)]
+    let builder = builder
+        .plugin(login::plugin())
+        .plugin(tauri_plugin_updater::Builder::new().build());
+
+    builder
         .setup(|app| {
             #[cfg(desktop)]
             {
-                register_capture_shortcut(app.handle())?;
+                hotkey::setup(app.handle())?;
                 main_window::setup_tray(app.handle())?;
+                login::apply_default(app.handle());
+                // Started at login: tray icon and hotkey only, no window, until
+                // the user opens one from the tray or the Dock.
+                if !login::started_at_login() {
+                    main_window::show(app.handle())?;
+                }
             }
             Ok(())
         })
@@ -28,6 +45,15 @@ pub fn run() {
             capture::hide_capture,
             llm_env::llm_env,
             settings::create_settings,
+            settings::save_settings,
+            keychain::set_api_key,
+            keychain::delete_api_key,
+            hotkey::capture_hotkey,
+            hotkey::set_capture_hotkey,
+            hotkey::suspend_capture_hotkey,
+            login::launch_at_login,
+            login::set_launch_at_login,
+            main_window::open_settings,
             notifications::set_notification_schedule
         ])
         .build(tauri::generate_context!())
@@ -41,31 +67,4 @@ pub fn run() {
                 eprintln!("flow: failed to show main window: {err}");
             }
         });
-}
-
-#[cfg(desktop)]
-fn register_capture_shortcut(app: &tauri::AppHandle) -> tauri::Result<()> {
-    use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
-
-    app.plugin(
-        tauri_plugin_global_shortcut::Builder::new()
-            .with_handler(|app, _shortcut, event| {
-                if event.state() == ShortcutState::Pressed
-                    && let Err(err) = capture::toggle(app)
-                {
-                    eprintln!("flow: failed to toggle capture window: {err}");
-                }
-            })
-            .build(),
-    )?;
-
-    // Another app may already own the shortcut. Keep running so notes already
-    // in the database stay reachable; M6 lets the user pick a different one.
-    if let Err(err) = app.global_shortcut().register(capture::DEFAULT_SHORTCUT) {
-        eprintln!(
-            "flow: could not register {}: {err}",
-            capture::DEFAULT_SHORTCUT
-        );
-    }
-    Ok(())
 }

@@ -1,20 +1,31 @@
 import { z } from "zod";
 
 /**
- * `settings.json` in the app's config folder. Only the LLM provider for now.
- * API keys are not stored here: they come from FLOW_LLM_API_KEY /
- * ANTHROPIC_API_KEY until they move to the OS keychain.
+ * `settings.json` in the app's config folder: the LLM provider and the capture
+ * hotkey. API keys are never stored here: they live in the OS keychain (see
+ * src-tauri/src/keychain.rs), or come from FLOW_LLM_API_KEY / ANTHROPIC_API_KEY.
+ * Launch at login lives in the OS too (see src-tauri/src/login.rs).
  */
+export const PROVIDERS = ["openai-compatible", "anthropic"] as const;
+export type ProviderName = (typeof PROVIDERS)[number];
+
 export const SettingsSchema = z
   .object({
     llm: z
       .object({
-        provider: z.enum(["openai-compatible", "anthropic"]).optional(),
+        provider: z.enum(PROVIDERS).optional(),
         base_url: z.url().optional(),
         model: z.string().min(1).optional(),
         response_format: z.enum(["json_schema", "json_object"]).optional(),
         timeout_ms: z.number().int().positive().optional(),
         effort: z.enum(["low", "medium", "high"]).optional(),
+      })
+      .strict()
+      .optional(),
+    capture: z
+      .object({
+        /** Global shortcut as a Tauri accelerator, e.g. "CmdOrCtrl+Shift+Space". */
+        hotkey: z.string().trim().min(1).optional(),
       })
       .strict()
       .optional(),

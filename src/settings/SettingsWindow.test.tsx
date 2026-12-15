@@ -1,0 +1,179 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import type { LlmEnv } from "../enrichment/config";
+import { SettingsWindow, type SettingsSnapshot } from "./SettingsWindow";
+
+const SETTINGS = JSON.stringify({
+  llm: {
+    provider: "openai-compatible",
+    base_url: "http://localhost:11434/v1",
+    model: "llama3.2:latest",
+    timeout_ms: 5000,
+  },
+});
+
+function setup(overrides: Partial<LlmEnv> = {}, snapshot: Partial<SettingsSnapshot> = {}) {
+  let state: SettingsSnapshot = {
+    llmEnv: { env: {}, dotenv: null, settings: SETTINGS, api_keys: {}, ...overrides },
+    hotkey: "CmdOrCtrl+Shift+Space",
+    launchAtLogin: false,
+    ...snapshot,
+  };
+  const calls: string[] = [];
+  const props = {
+    load: vi.fn(async () => state),
+    saveSettings: vi.fn(async (contents: string) => {
+      calls.push("saveSettings");
+      state = { ...state, llmEnv: { ...state.llmEnv, settings: contents } };
+    }),
+    setApiKey: vi.fn(async (provider: string, key: string) => {
+      calls.push("setApiKey");
+      state = {
+        ...state,
+        llmEnv: { ...state.llmEnv, api_keys: { ...state.llmEnv.api_keys, [provider]: key } },
+      };
+    }),
+    deleteApiKey: vi.fn(async (provider: string) => {
+      const api_keys = Object.fromEntries(
+        Object.entries(state.llmEnv.api_keys).filter(([p]) => p !== provider),
+      );
+      state = { ...state, llmEnv: { ...state.llmEnv, api_keys } };
+    }),
+    setHotkey: vi.fn(async (accelerator: string) => {
+      calls.push(`setHotkey ${accelerator}`);
+      state = { ...state, hotkey: accelerator };
+    }),
+    suspendHotkey: vi.fn(async (suspended: boolean) => {
+      calls.push(`suspend ${suspended}`);
+    }),
+    setLaunchAtLogin: vi.fn(async (enabled: boolean) => {
+      state = { ...state, launchAtLogin: enabled };
+    }),
+    notifyChanged: vi.fn(),
+    onShown: vi.fn(() => () => {}),
+  };
+  render(<SettingsWindow {...props} />);
+  return { props, calls, saved: () => JSON.parse(state.llmEnv.settings ?? "null") as unknown };
+}
+
+describe("SettingsWindow", () => {
+  it("shows the saved settings", async () => {
+    setup();
+    expect(await screen.findByLabelText("Model")).toHaveValue("llama3.2:latest");
+    expect(screen.getByLabelText("Base URL")).toHaveValue("http://localhost:11434/v1");
+    expect(screen.getByLabelText("Provider")).toHaveValue("openai-compatible");
+    expect(screen.getByText("Ctrl+Shift+Space")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+
+  it("saves edited fields, keeps the rest, puts the key in the keychain and tells other windows", async () => {
+    const user = userEvent.setup();
+    const { props, saved } = setup();
+    await user.selectOptions(await screen.findByLabelText("Provider"), "anthropic");
+    expect(screen.queryByLabelText("Base URL")).not.toBeInTheDocument();
+    await user.clear(screen.getByLabelText("Model"));
+    await user.type(screen.getByLabelText("API key"), "sk-ant-secret");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
+    expect(saved()).toEqual({
+      llm: { provider: "anthropic", base_url: "http://localhost:11434/v1", timeout_ms: 5000 },
+    });
+    expect(props.setApiKey).toHaveBeenCalledWith("anthropic", "sk-ant-secret");
+    expect(props.notifyChanged).toHaveBeenCalled();
+    // The key never ends up in settings.json or on screen.
+    expect(JSON.stringify(saved())).not.toContain("sk-ant-secret");
+    expect(screen.getByLabelText("API key")).toHaveValue("");
+    expect(screen.getByText(/saved in the keychain/)).toBeInTheDocument();
+  });
+
+  it("removes a stored key", async () => {
+    const user = userEvent.setup();
+    const { props } = setup({ api_keys: { "openai-compatible": "sk-x" } });
+    await user.click(await screen.findByRole("button", { name: "Remove it" }));
+    expect(props.deleteApiKey).toHaveBeenCalledWith("openai-compatible");
+    await waitFor(() =>
+      expect(screen.queryByText(/saved in the keychain/)).not.toBeInTheDocument(),
+    );
+  });
+
+  it("shows which fields .env.local and env vars override, never a key's value", async () => {
+    setup({
+      env: { FLOW_LLM_MODEL: "qwen3", FLOW_LLM_API_KEY: "sk-env-secret" },
+      dotenv: "FLOW_LLM_BASE_URL=http://localhost:1234/v1\n",
+    });
+    expect(
+      await screen.findByText(/FLOW_LLM_MODEL from an environment variable \(qwen3\)/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/FLOW_LLM_BASE_URL from .env.local \(http:\/\/localhost:1234\/v1\)/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/FLOW_LLM_API_KEY from an environment variable,/)).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("sk-env-secret");
+  });
+
+  it("records a new hotkey and registers it before saving", async () => {
+    const user = userEvent.setup();
+    const { calls, saved } = setup();
+    await user.click(await screen.findByRole("button", { name: "Change…" }));
+    expect(screen.getByText(/Press the new shortcut/)).toBeInTheDocument();
+    await user.keyboard("{Control>}{Alt>}n{/Alt}{/Control}");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
+    expect(calls).toEqual([
+      "suspend true",
+      "suspend false",
+      "setHotkey CmdOrCtrl+Alt+KeyN",
+      "saveSettings",
+    ]);
+    expect(saved()).toMatchObject({ capture: { hotkey: "CmdOrCtrl+Alt+KeyN" } });
+  });
+
+  it("keeps the old hotkey and saves nothing when the new one can't be registered", async () => {
+    const user = userEvent.setup();
+    const { props } = setup();
+    props.setHotkey.mockRejectedValueOnce(new Error("already registered"));
+    await user.click(await screen.findByRole("button", { name: "Change…" }));
+    await user.keyboard("{Control>}{Alt>}n{/Alt}{/Control}");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Another app may own it/);
+    expect(props.saveSettings).not.toHaveBeenCalled();
+  });
+
+  it("cancels recording with Escape", async () => {
+    const user = userEvent.setup();
+    const { props } = setup();
+    await user.click(await screen.findByRole("button", { name: "Change…" }));
+    await user.keyboard("{Escape}");
+    expect(screen.queryByText(/Press the new shortcut/)).not.toBeInTheDocument();
+    expect(props.suspendHotkey).toHaveBeenLastCalledWith(false);
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+
+  it("won't save over an invalid settings.json", async () => {
+    setup({ settings: "{" });
+    expect(await screen.findByRole("alert")).toHaveTextContent(/settings.json is not valid JSON/);
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+
+  it("requires a model for OpenAI-compatible endpoints", async () => {
+    const user = userEvent.setup();
+    const { props } = setup();
+    await user.clear(await screen.findByLabelText("Model"));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Enter a model/);
+    expect(props.saveSettings).not.toHaveBeenCalled();
+  });
+
+  it("turns launch at login on right away", async () => {
+    const user = userEvent.setup();
+    const { props } = setup();
+    const box = await screen.findByLabelText(/Open flow at login/);
+    await user.click(box);
+    expect(props.setLaunchAtLogin).toHaveBeenCalledWith(true);
+    await waitFor(() => expect(box).toBeChecked());
+  });
+});

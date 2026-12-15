@@ -1,5 +1,6 @@
 //! `settings.json` in the app's config folder (next to flow.db). The frontend
-//! validates its contents; Rust only finds, reads and creates the file.
+//! validates its contents; Rust only finds, reads and writes the file, and
+//! reads the capture hotkey from it at startup.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -50,9 +51,65 @@ pub fn create_settings<R: Runtime>(app: AppHandle<R>, contents: String) -> Resul
     create_new(&path, &contents).map_err(|err| format!("{}: {err}", path.display()))
 }
 
+/// Replaces the file with `contents` (the settings screen's Save). Writes a
+/// temporary file and renames it over the old one, so a crash never leaves a
+/// half-written settings.json.
+fn replace(path: &Path, contents: &str) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    {
+        let mut file = std::fs::File::create(&tmp)?;
+        file.write_all(contents.as_bytes())?;
+        file.sync_all()?;
+    }
+    std::fs::rename(&tmp, path)
+}
+
+#[tauri::command]
+pub fn save_settings<R: Runtime>(app: AppHandle<R>, contents: String) -> Result<(), String> {
+    let path = path(&app).ok_or("no app config dir")?;
+    replace(&path, &contents).map_err(|err| format!("{}: {err}", path.display()))
+}
+
+/// `capture.hotkey` from settings.json text, if set. Anything else in the file
+/// is the frontend's to validate.
+pub fn hotkey(text: &str) -> Option<String> {
+    let json: serde_json::Value = serde_json::from_str(text).ok()?;
+    json.get("capture")?
+        .get("hotkey")?
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replaces_atomically() {
+        let dir = std::env::temp_dir().join(format!("flow-settings-save-{}", std::process::id()));
+        let file = dir.join(FILE_NAME);
+        replace(&file, "{\"a\":1}").unwrap();
+        replace(&file, "{\"a\":2}").unwrap();
+        assert_eq!(read(&file).as_deref(), Some("{\"a\":2}"));
+        assert!(!file.with_extension("json.tmp").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn reads_hotkey() {
+        assert_eq!(
+            hotkey(r#"{"capture":{"hotkey":"Alt+Space"}}"#).as_deref(),
+            Some("Alt+Space")
+        );
+        assert_eq!(hotkey(r#"{"capture":{"hotkey":" "}}"#), None);
+        assert_eq!(hotkey(r#"{"llm":{}}"#), None);
+        assert_eq!(hotkey("not json"), None);
+    }
 
     #[test]
     fn creates_once_and_never_overwrites() {

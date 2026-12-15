@@ -7,6 +7,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import type { Note, NoteStatus } from "../domain/note";
+import { DEFAULT_HOTKEY, formatHotkey } from "../settings/hotkey";
 import { formatDue, groupNotes, isUnsorted, noteLabel } from "./groups";
 import "./main-window.css";
 
@@ -19,10 +20,11 @@ export interface MainWindowProps {
   onNotesChanged: (callback: () => void) => () => void;
   /** IANA zone for due dates. Defaults to the system zone. */
   timeZone?: string;
+  /** The capture hotkey in use (accelerator), or null if none is registered. */
+  hotkey?: string | null;
+  /** Opens the settings window (gear button, Cmd/Ctrl+,). */
+  openSettings?: () => void;
 }
-
-const isMac = typeof navigator !== "undefined" && navigator.userAgent.includes("Mac");
-const SHORTCUT = isMac ? "⌘ ⇧ Space" : "Ctrl+Shift+Space";
 
 /**
  * All notes grouped by domain. Keyboard: ↑/↓ or j/k to move, Space or x to mark
@@ -35,7 +37,10 @@ export function MainWindow({
   setTitle,
   onNotesChanged,
   timeZone,
+  hotkey = DEFAULT_HOTKEY,
+  openSettings,
 }: MainWindowProps) {
+  const shortcut = hotkey === null ? null : formatHotkey(hotkey);
   const [notes, setNotes] = useState<Note[] | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editing, setEditingState] = useState<{ id: string; text: string } | null>(null);
@@ -131,6 +136,11 @@ export function MainWindow({
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
+      if (openSettings && event.key === "," && (event.metaKey || event.ctrlKey)) {
+        event.preventDefault();
+        openSettings();
+        return;
+      }
       if (editing || event.metaKey || event.ctrlKey || event.altKey || order.length === 0) return;
       const move = (delta: number) => {
         const index = Math.min(order.length - 1, Math.max(0, selectedIndex + delta));
@@ -166,7 +176,7 @@ export function MainWindow({
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [editing, order, selectedIndex, selected, toggle, startEditing]);
+  }, [editing, order, selectedIndex, selected, toggle, startEditing, openSettings]);
 
   useEffect(() => {
     if (selected)
@@ -175,6 +185,17 @@ export function MainWindow({
 
   return (
     <main className="notes">
+      {openSettings && (
+        <button
+          type="button"
+          className="notes-settings"
+          aria-label="Settings"
+          title="Settings"
+          onClick={openSettings}
+        >
+          ⚙
+        </button>
+      )}
       {error && (
         <p className="notes-error" role="alert">
           {error}
@@ -182,7 +203,13 @@ export function MainWindow({
       )}
       {notes !== null && notes.length === 0 && (
         <p className="notes-empty">
-          No notes yet. Press <kbd>{SHORTCUT}</kbd> anywhere to capture one.
+          {shortcut ? (
+            <>
+              No notes yet. Press <kbd>{shortcut}</kbd> anywhere to capture one.
+            </>
+          ) : (
+            <>No notes yet. Pick a capture shortcut in Settings to start.</>
+          )}
         </p>
       )}
       {groups.map((group) => (
@@ -246,8 +273,13 @@ export function MainWindow({
       ))}
       {order.length > 0 && (
         <footer className="notes-help">
-          <kbd>↑</kbd> <kbd>↓</kbd> move · <kbd>space</kbd> done / reopen · <kbd>enter</kbd> edit ·{" "}
-          <kbd>{SHORTCUT}</kbd> capture
+          <kbd>↑</kbd> <kbd>↓</kbd> move · <kbd>space</kbd> done / reopen · <kbd>enter</kbd> edit
+          {shortcut && (
+            <>
+              {" "}
+              · <kbd>{shortcut}</kbd> capture
+            </>
+          )}
         </footer>
       )}
     </main>
