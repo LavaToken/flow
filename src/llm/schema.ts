@@ -38,7 +38,10 @@ export const LLM_OUTPUT_JSON_SCHEMA = {
   schema: {
     type: "object",
     properties: {
-      title: { type: "string", description: "Short imperative title, no dates or times" },
+      title: {
+        type: "string",
+        description: "Short task starting with a verb; keeps names; no dates, days or times",
+      },
       domain: { type: "string", enum: [...DOMAINS] },
       meridiem: {
         type: "string",
