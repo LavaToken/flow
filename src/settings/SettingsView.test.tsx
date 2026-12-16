@@ -241,3 +241,44 @@ describe("SettingsView in the main window", () => {
     expect(screen.getByRole("dialog", { name: "Settings" })).toBeInTheDocument();
   });
 });
+
+describe("SettingsView with Apple's on-device model", () => {
+  const APPLE = JSON.stringify({ llm: { provider: "apple", model: "llama3.2:latest" } });
+
+  it("hides the model and key fields and says it's ready", async () => {
+    const { props } = fakes({ settings: APPLE });
+    render(<SettingsView {...props} appleAvailability={vi.fn(async () => "available" as const)} />);
+    expect(await screen.findByLabelText("Provider")).toHaveValue("apple");
+    expect(await screen.findByText(/Ready\. Notes are sorted on this Mac/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Model")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("API key")).not.toBeInTheDocument();
+  });
+
+  it("explains when Apple Intelligence is off and opens System Settings", async () => {
+    const user = userEvent.setup();
+    const openAppleSettings = vi.fn(async () => {});
+    const { props } = fakes({ settings: APPLE });
+    render(
+      <SettingsView
+        {...props}
+        appleAvailability={vi.fn(async () => "apple_intelligence_not_enabled" as const)}
+        openAppleSettings={openAppleSettings}
+      />,
+    );
+    expect(await screen.findByText(/Apple Intelligence is turned off/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Open System Settings" }));
+    expect(openAppleSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("is the default provider and keeps the Ollama model when switched to", async () => {
+    const user = userEvent.setup();
+    const { props, saved } = fakes();
+    render(<SettingsView {...props} appleAvailability={vi.fn(async () => "available" as const)} />);
+    await user.selectOptions(await screen.findByLabelText("Provider"), "apple");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(saved()).toMatchObject({ llm: { provider: "apple", model: "llama3.2:latest" } }),
+    );
+    expect(screen.getAllByRole("option")[0]).toHaveValue("apple");
+  });
+});

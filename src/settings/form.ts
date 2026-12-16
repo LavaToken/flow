@@ -12,7 +12,8 @@ export interface SettingsForm {
 
 export function formFromSettings(settings: Settings): SettingsForm {
   return {
-    provider: settings.llm?.provider ?? "openai-compatible",
+    // Apple's on-device model is the default when no provider is chosen.
+    provider: settings.llm?.provider ?? "apple",
     base_url: settings.llm?.base_url ?? "",
     model: settings.llm?.model ?? "",
     hotkey: settings.capture?.hotkey ?? DEFAULT_HOTKEY,

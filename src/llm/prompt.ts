@@ -5,9 +5,15 @@ export const SYSTEM_PROMPT = `You turn a quick personal note into a title, a dom
 
 Reply with only a JSON object: {"title": string, "domain": "school" | "career" | "personal" | "other", "meridiem": "am" | "pm" | "none"}.
 
-title: a short action-oriented summary, at most ${TITLE_MAX_LENGTH} characters, in the note's language.
-Do not include dates, days, or times in the title (another system handles those).
-Example: "email Prof Lee about extension, due fri" -> "Email Prof Lee about extension".
+title: the task as a short phrase that starts with a verb, at most ${TITLE_MAX_LENGTH} characters, in the
+note's language. Keep every person, place, course and thing the note names, with full names as written.
+Leave out all dates, days and times, including words like "today", "tomorrow", "tonight", "by friday",
+"at 6" or "due fri" (another system handles those). If the note has no verb, add a fitting one.
+Examples:
+- "email Prof Lee about extension, due fri" -> "Email Prof Lee about extension"
+- "text maya rodriguez about the lease tonight at 8" -> "Text Maya Rodriguez about the lease"
+- "thank Jordan for the referral after the call" -> "Thank Jordan for the referral"
+- "laundry tonight" -> "Do the laundry"
 
 domain:
 - school: classes, coursework, exams, professors, TAs, university admin
@@ -21,10 +27,19 @@ If the time already says am/pm, uses 24-hour time, or there is no clock time, us
 
 Never do date math and never add fields.`;
 
+/**
+ * The user turn: the note, quoted, plus a short reminder. Small on-device
+ * models (Apple's especially) follow a rule in the user turn far better than
+ * the same rule in the system prompt: without it they leave times in titles.
+ */
+export function notePrompt(text: string): string {
+  return `Note: "${text}"\nThe title must start with a verb and leave out every date and time.`;
+}
+
 export function buildMessages(text: string): ChatMessage[] {
   return [
     { role: "system", content: SYSTEM_PROMPT },
-    { role: "user", content: text },
+    { role: "user", content: notePrompt(text) },
   ];
 }
 

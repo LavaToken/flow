@@ -5,7 +5,7 @@ import { applyForm, formFromSettings, validateForm } from "./form";
 describe("settings form", () => {
   it("reads defaults from empty settings", () => {
     expect(formFromSettings({})).toEqual({
-      provider: "openai-compatible",
+      provider: "apple",
       base_url: "",
       model: "",
       hotkey: "CmdOrCtrl+Shift+Space",

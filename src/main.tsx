@@ -53,12 +53,14 @@ const enrichment = isCapture
       import("./enrichment/bridge"),
       import("./enrichment/ollama"),
     ])
-      .then(([{ startEnrichment }, { loadLlmEnv, createSettings }, { detectOllama }]) =>
+      .then(([{ startEnrichment }, bridge, { detectOllama }]) =>
         startEnrichment({
           notes,
-          loadLlmEnv,
-          createSettings,
+          loadLlmEnv: bridge.loadLlmEnv,
+          createSettings: bridge.createSettings,
           detectOllama: () => detectOllama(),
+          appleAvailability: bridge.appleAvailability,
+          appleRespond: bridge.appleRespond,
           onChange: onNoteChanged,
         }),
       )

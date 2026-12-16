@@ -4,7 +4,24 @@ export {
   DEFAULT_ANTHROPIC_MODEL,
   type AnthropicConfig,
 } from "./anthropic";
-export { configFromEnv, createProvider, describeProvider, type ProviderConfig } from "./config";
+export {
+  APPLE_AVAILABILITY,
+  createAppleProvider,
+  describeAppleAvailability,
+  toAppleAvailability,
+  type AppleAvailability,
+  type AppleConfig,
+  type AppleRequest,
+  type AppleRespond,
+} from "./apple";
+export {
+  configFromEnv,
+  createProvider,
+  describeProvider,
+  PROVIDER_NAMES,
+  type ProviderConfig,
+  type ProviderDeps,
+} from "./config";
 export { DEFAULT_DUE_HOUR, extractDue, type ExtractedDue } from "./dates";
 export {
   formatReport,

@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { DOMAINS } from "../domain/note";
 import { createParseNote } from "./parseNote";
+import { notePrompt } from "./prompt";
 import { ProviderError, type CompletionRequest, type LlmProvider } from "./provider";
 import { LLM_OUTPUT_JSON_SCHEMA, LlmOutputSchema, TITLE_MAX_LENGTH } from "./schema";
 
@@ -41,7 +42,7 @@ describe("parseNote", () => {
     });
     expect(calls).toHaveLength(1);
     expect(calls[0]?.schema).toEqual(LLM_OUTPUT_JSON_SCHEMA);
-    expect(calls[0]?.messages.at(-1)).toEqual({ role: "user", content: NOTE });
+    expect(calls[0]?.messages.at(-1)).toEqual({ role: "user", content: notePrompt(NOTE) });
   });
 
   it("ignores any date the model tries to add", async () => {

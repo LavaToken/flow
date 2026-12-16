@@ -1,3 +1,4 @@
+mod apple_llm;
 mod capture;
 mod db;
 #[cfg(desktop)]
@@ -49,6 +50,9 @@ pub fn run() {
             capture::on_window_event(window, event);
         })
         .invoke_handler(tauri::generate_handler![
+            apple_llm::apple_llm_availability,
+            apple_llm::apple_llm_respond,
+            apple_llm::open_apple_intelligence_settings,
             capture::hide_capture,
             llm_env::llm_env,
             settings::create_settings,
