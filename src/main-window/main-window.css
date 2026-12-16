@@ -14,7 +14,7 @@ html[data-window="main"] body {
 .notes {
   max-width: 720px;
   margin: 0 auto;
-  padding: 24px 24px 56px;
+  padding: 24px 24px 110px;
   font-size: 14px;
 }
 
@@ -95,16 +95,121 @@ html[data-window="main"] body {
   color: #d93025;
 }
 
-.notes-help {
+/* Bottom dock: the new-note field and the key help, over a soft fade. */
+.notes-dock {
   position: fixed;
   bottom: 0;
   left: 0;
   right: 0;
-  padding: 8px;
+  padding: 18px 24px 6px;
+  background: linear-gradient(to bottom, transparent, Canvas 18px);
+}
+
+.notes-help {
+  padding: 6px 8px 2px;
   text-align: center;
   font-size: 12px;
   opacity: 0.55;
+}
+
+.new-note {
+  --new-note-accent: Highlight;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 672px;
+  height: 34px;
+  margin: 0 auto;
+  padding: 0 12px;
+  background: color-mix(in srgb, CanvasText 4%, transparent);
+  border-radius: 10px;
+  transition:
+    background-color 180ms var(--ease-out-ios),
+    box-shadow 180ms var(--ease-out-ios),
+    transform 260ms var(--ease-spring);
+}
+
+@supports (color: AccentColor) {
+  .new-note {
+    --new-note-accent: AccentColor;
+  }
+}
+
+.new-note:hover {
+  background: color-mix(in srgb, CanvasText 6%, transparent);
+}
+
+.new-note:focus-within {
   background: Canvas;
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--new-note-accent) 55%, transparent),
+    0 0 0 4px color-mix(in srgb, var(--new-note-accent) 16%, transparent),
+    0 6px 20px rgb(0 0 0 / 0.08);
+}
+
+.new-note-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  opacity: 0.4;
+  transition:
+    transform 260ms var(--ease-spring),
+    opacity 180ms var(--ease-out-ios);
+}
+
+.new-note:focus-within .new-note-icon {
+  opacity: 0.7;
+}
+
+.new-note-input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  outline: none;
+}
+
+.new-note-input::placeholder {
+  color: CanvasText;
+  opacity: 0.4;
+}
+
+.new-note-hint {
+  flex: none;
+  font-size: 11px;
+  opacity: 0.4;
+  animation: fade-in 160ms var(--ease-out-ios);
+}
+
+/* Saved: a quick nudge and the plus turns. */
+.new-note.is-sent {
+  transform: scale(0.985);
+}
+
+.new-note.is-sent .new-note-icon {
+  transform: rotate(90deg);
+  opacity: 0.8;
+}
+
+.new-note.is-error {
+  box-shadow: 0 0 0 1px color-mix(in srgb, #ff3b30 60%, transparent);
+}
+
+.new-note-error {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 12px;
+  margin: 0;
+  font-size: 12px;
+  color: #ff3b30;
 }
 
 kbd {
@@ -610,6 +715,9 @@ kbd {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .new-note,
+  .new-note-icon,
+  .new-note-hint,
   .note-leaving,
   .archive-actions,
   .archive-item,

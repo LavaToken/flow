@@ -6,3 +6,9 @@ export const SETTINGS_CHANGED_EVENT = "settings://changed";
 
 /** Sent (by Rust, from the tray) to the main window to show its settings view. */
 export const OPEN_SETTINGS_EVENT = "settings://open";
+
+/**
+ * Sent by the main window after it saves a note from its own field, with the note's
+ * id; the capture window (where enrichment runs) queues it.
+ */
+export const NOTE_SAVED_EVENT = "notes://saved";

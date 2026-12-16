@@ -4,7 +4,13 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { NoteStatus } from "./domain/note";
 import type { NoteDetails } from "./db/notes";
 import { CaptureWindow } from "./capture/CaptureWindow";
-import { hideCapture, notifyNotesChanged, onCaptureShown } from "./capture/bridge";
+import {
+  hideCapture,
+  notifyNoteSaved,
+  notifyNotesChanged,
+  onCaptureShown,
+  onNoteSaved,
+} from "./capture/bridge";
 import { createNotesRepository } from "./db/notes";
 import { tauriDriver, warmUp } from "./db/tauriDriver";
 import { MainApp } from "./main-window/MainApp";
@@ -75,10 +81,17 @@ if (isCapture) {
   onSettingsChanged(() => void enrichment.then((e) => e?.reload()));
 }
 
+// Notes typed into the main window's own field: enrich them here too.
+if (isCapture) {
+  onNoteSaved((id) => void enrichment.then((e) => e?.enqueue(id)));
+}
+
+/** Saves a note typed in this window and queues it for enrichment (same path in both windows). */
 async function saveNote(text: string) {
   const note = await notes.create(text);
   notifyNotesChanged();
-  void enrichment.then((e) => e?.enqueue(note.id));
+  if (isCapture) void enrichment.then((e) => e?.enqueue(note.id));
+  else notifyNoteSaved(note.id);
   return note;
 }
 
@@ -114,6 +127,7 @@ root.render(
         loadNotes={loadNotes}
         setStatus={setNoteStatus}
         deleteNote={deleteNote}
+        addNote={saveNote}
         setDetails={setNoteDetails}
         onNotesChanged={onNotesChanged}
       />

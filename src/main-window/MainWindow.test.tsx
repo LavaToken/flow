@@ -502,4 +502,52 @@ describe("MainWindow", () => {
       expect(await screen.findByText("Nothing archived.")).toBeInTheDocument();
     });
   });
+
+  describe("new note field", () => {
+    it("saves typed text like the capture bar and clears", async () => {
+      const user = userEvent.setup();
+      const addNote = vi.fn(async () => {});
+      setup([note("a", { title: "First" })], { addNote });
+      const field = await screen.findByRole("textbox", { name: "New note" });
+
+      await user.type(field, "  ask kristen how much money I owe  {Enter}");
+      expect(addNote).toHaveBeenCalledWith("ask kristen how much money I owe");
+      expect(field).toHaveValue("");
+
+      await user.type(field, "   {Enter}");
+      expect(addNote).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps the text when saving fails", async () => {
+      const user = userEvent.setup();
+      const addNote = vi.fn(async () => {
+        throw new Error("disk full");
+      });
+      setup([], { addNote });
+      const field = await screen.findByRole("textbox", { name: "New note" });
+      await user.type(field, "call mom{Enter}");
+      expect(await screen.findByRole("alert")).toHaveTextContent("Not saved: disk full");
+      expect(field).toHaveValue("call mom");
+    });
+
+    it("n focuses the field; Escape clears it without closing anything else", async () => {
+      const user = userEvent.setup();
+      setup([note("a", { title: "First" })], { addNote: vi.fn(async () => {}) });
+      await screen.findByText("First");
+      await user.keyboard("n");
+      const field = screen.getByRole("textbox", { name: "New note" });
+      expect(field).toHaveFocus();
+      expect(field).toHaveValue("");
+
+      await user.type(field, "draft{Escape}");
+      expect(field).toHaveValue("");
+      expect(field).not.toHaveFocus();
+    });
+
+    it("isn't shown without addNote", async () => {
+      setup([note("a", { title: "First" })]);
+      await screen.findByText("First");
+      expect(screen.queryByRole("textbox", { name: "New note" })).not.toBeInTheDocument();
+    });
+  });
 });

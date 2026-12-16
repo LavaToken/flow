@@ -16,6 +16,7 @@ import { ARCHIVE_DELAY_MS, archivedNotes } from "./archive";
 import { ArchiveView } from "./ArchiveView";
 import { formatDue, groupNotes, isUnsorted, noteLabel } from "./groups";
 import { LEAVE_MS, prefersReducedMotion, usePresence } from "./motion";
+import { NewNote } from "./NewNote";
 import { NotePanel } from "./NotePanel";
 import "./main-window.css";
 
@@ -25,6 +26,11 @@ export interface MainWindowProps {
   setStatus: (id: string, status: NoteStatus) => Promise<void>;
   /** Permanently deletes an archived note. */
   deleteNote: (id: string) => Promise<void>;
+  /**
+   * Saves a note typed into the field at the bottom, the same way as the capture
+   * bar. Without it there is no field.
+   */
+  addNote?: (text: string) => Promise<unknown>;
   /** Saves edited derived fields. The raw text the user captured is never changed. */
   setDetails: (id: string, details: NoteDetails) => Promise<void>;
   /** Subscribes to "notes may have changed"; returns an unsubscribe function. */
@@ -69,6 +75,7 @@ export function MainWindow({
   loadNotes,
   setStatus,
   deleteNote,
+  addNote,
   setDetails,
   onNotesChanged,
   timeZone,
@@ -355,7 +362,14 @@ export function MainWindow({
         return;
       }
       // Fields in the editor keep their keys; a focused button keeps Space and Enter.
-      if (isField(event.target) || modified || order.length === 0) return;
+      if (isField(event.target) || modified) return;
+      if (event.key === "n" && newNoteRef.current) {
+        event.preventDefault();
+        select(null);
+        newNoteRef.current.focus();
+        return;
+      }
+      if (order.length === 0) return;
       if (
         event.target instanceof HTMLElement &&
         event.target.closest("button") &&
@@ -425,6 +439,7 @@ export function MainWindow({
       document.getElementById(`note-${selectedId}`)?.scrollIntoView({ block: "nearest" });
   }, [selectedId]);
 
+  const newNoteRef = useRef<HTMLInputElement>(null);
   const settingsRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (settingsOpen) settingsRef.current?.focus();
@@ -515,18 +530,27 @@ export function MainWindow({
             </ul>
           </section>
         ))}
-        {order.length > 0 && (
-          <footer className="notes-help">
-            <kbd>↑</kbd> <kbd>↓</kbd> move · <kbd>space</kbd> done / reopen · <kbd>enter</kbd> edit
-            · <kbd>esc</kbd> close
-            {shortcut && (
-              <>
-                {" "}
-                · <kbd>{shortcut}</kbd> capture
-              </>
-            )}
-          </footer>
-        )}
+        <div className="notes-dock">
+          {addNote && <NewNote ref={newNoteRef} save={addNote} />}
+          {order.length > 0 && (
+            <footer className="notes-help">
+              <kbd>↑</kbd> <kbd>↓</kbd> move · <kbd>space</kbd> done / reopen · <kbd>enter</kbd>{" "}
+              edit · <kbd>esc</kbd> close
+              {addNote && (
+                <>
+                  {" "}
+                  · <kbd>n</kbd> new note
+                </>
+              )}
+              {shortcut && (
+                <>
+                  {" "}
+                  · <kbd>{shortcut}</kbd> capture
+                </>
+              )}
+            </footer>
+          )}
+        </div>
       </main>
       {renderSettings && settings.mounted && (
         <div
