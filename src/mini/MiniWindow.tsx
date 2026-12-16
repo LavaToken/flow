@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Note, NoteStatus } from "../domain/note";
 import { nextDueChange, rankNotes } from "../domain/relevance";
+import { formatSnooze, snoozedUntil, snoozeUntil } from "../domain/snooze";
 import { DoneControl } from "../main-window/DoneControl";
 import { formatDue, noteLabel } from "../main-window/groups";
 import { LEAVE_MS, prefersReducedMotion } from "../main-window/motion";
@@ -17,13 +18,15 @@ const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 
 export interface MiniWindowProps {
   loadNotes: () => Promise<Note[]>;
-  setStatus: (id: string, status: NoteStatus) => Promise<void>;
+  setStatus: (id: string, status: NoteStatus) => Promise<unknown>;
   /** Subscribes to "notes may have changed"; returns an unsubscribe function. */
   onNotesChanged: (callback: () => void) => () => void;
   /** Subscribes to "the window was just shown"; returns an unsubscribe function. */
   onShown: (callback: () => void) => () => void;
   /** Back to the full window. */
   expand: () => void;
+  /** Snoozes a note until `until` (ISO). Without it there is no snooze button. */
+  snooze?: (id: string, until: string) => Promise<unknown>;
   /** Sizes the window to its content height (points). */
   fitHeight?: (height: number) => void;
   timeZone?: string;
@@ -45,6 +48,7 @@ export function MiniWindow({
   onNotesChanged,
   onShown,
   expand,
+  snooze,
   fitHeight,
   timeZone,
   now: clock = () => new Date(),
@@ -147,6 +151,17 @@ export function MiniWindow({
     [ticked, later, setStatus, reload],
   );
 
+  const snoozeHour = useCallback(
+    (note: Note) => {
+      if (!snooze) return;
+      const until = snoozeUntil("1h", clockRef.current(), tz).toISOString();
+      snooze(note.id, until).then(reload, (err: unknown) => {
+        setError(`Couldn't snooze note: ${message(err)}`);
+      });
+    },
+    [snooze, tz, reload],
+  );
+
   const rootRef = useRef<HTMLDivElement>(null);
   const fittedRef = useRef(0);
   useLayoutEffect(() => {
@@ -186,6 +201,10 @@ export function MiniWindow({
             const due = formatDue(note, tz);
             const overdue =
               note.due !== null && due !== null && Date.parse(note.due) <= now.getTime();
+            const until = snoozedUntil(note, now);
+            const when = until
+              ? `Snoozed · ${formatSnooze(until, now, tz)}`
+              : due && (overdue ? `Overdue · ${due}` : due);
             return (
               <li
                 key={note.id}
@@ -200,13 +219,26 @@ export function MiniWindow({
                   <span className="mini-title" title={note.raw_text}>
                     {noteLabel(note)}
                   </span>
-                  {(due || note.urgency !== null) && (
-                    <span className={`mini-meta${overdue ? " is-overdue" : ""}`}>
+                  {(when || note.urgency !== null) && (
+                    <span className={`mini-meta${overdue && !until ? " is-overdue" : ""}`}>
                       <UrgencyMark urgency={note.urgency} />
-                      {due && <span>{overdue ? `Overdue · ${due}` : due}</span>}
+                      {when && <span>{when}</span>}
                     </span>
                   )}
                 </div>
+                {snooze && !state && !until && (
+                  <button
+                    type="button"
+                    className="mini-snooze"
+                    aria-label={`Snooze ${noteLabel(note)} for an hour`}
+                    title="Snooze for an hour"
+                    onClick={() => snoozeHour(note)}
+                  >
+                    <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                      <path d="M8 3.5a4.5 4.5 0 1 0 4.5 4.5M9.5 2.5h3l-3 3.5h3" />
+                    </svg>
+                  </button>
+                )}
               </li>
             );
           })}

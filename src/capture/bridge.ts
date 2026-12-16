@@ -51,3 +51,8 @@ export function notifyNoteSaved(id: string): void {
 export function onNoteSaved(callback: (id: string) => void): void {
   void listen<{ id: string }>(NOTE_SAVED_EVENT, ({ payload }) => callback(payload.id));
 }
+
+/** Calls `callback` each time any window reports changed notes (this one included). */
+export function onNotesChangedEvent(callback: () => void): void {
+  void listen(NOTES_CHANGED_EVENT, callback);
+}

@@ -11,6 +11,17 @@ export const URGENCIES = [1, 2, 3] as const;
 export type Urgency = (typeof URGENCIES)[number];
 export const URGENCY_LABELS: Record<Urgency, string> = { 1: "Low", 2: "Medium", 3: "High" };
 
+/** How a note repeats, counted from its due date. Null for a one-off note. */
+export const RECURRENCES = ["daily", "weekdays", "weekly", "monthly", "yearly"] as const;
+export type Recurrence = (typeof RECURRENCES)[number];
+export const RECURRENCE_LABELS: Record<Recurrence, string> = {
+  daily: "Every day",
+  weekdays: "Every weekday",
+  weekly: "Every week",
+  monthly: "Every month",
+  yearly: "Every year",
+};
+
 export type NoteStatus = "open" | "done";
 export type EnrichmentStatus = "pending" | "done" | "failed";
 
@@ -31,6 +42,10 @@ export interface Note {
   done_at: string | null;
   /** Null until the user picks one. */
   urgency: Urgency | null;
+  /** Null for a one-off note. Ticking a repeating note archives it and adds the next one. */
+  recurrence: Recurrence | null;
+  /** ISO 8601 (UTC): the reminder comes back then. Null when not snoozed. */
+  snoozed_until: string | null;
 }
 
 /** Archived (done) notes are deleted this many days after they were marked done. */

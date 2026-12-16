@@ -19,6 +19,8 @@ function note(id: string, overrides: Partial<Note> = {}): Note {
     created_at: "2026-12-14T00:00:00.000Z",
     done_at: null,
     urgency: null,
+    recurrence: null,
+    snoozed_until: null,
     ...overrides,
   };
 }
@@ -31,6 +33,7 @@ describe("remindersFor", () => {
         at_ms: Date.parse("2026-12-14T23:30:00.000Z"),
         title: "Advisor call",
         body: "Due 3:30 PM",
+        kind: "reminder",
       },
     ]);
   });
@@ -59,6 +62,37 @@ describe("remindersFor", () => {
     });
   });
 
+  it("fires a snoozed note when the snooze ends, with or without a due date", () => {
+    const snoozed_until = "2026-12-14T05:00:00.000Z";
+    expect(remindersFor([note("a", { snoozed_until })], NOW, TZ, "en-US")).toEqual([
+      {
+        id: "a",
+        at_ms: Date.parse(snoozed_until),
+        title: "Title a",
+        body: "Snoozed · due 3:30 PM",
+        kind: "reminder",
+      },
+    ]);
+    const [undated] = remindersFor(
+      [
+        note("b", {
+          due: null,
+          due_confidence: "none",
+          enrichment_status: "pending",
+          snoozed_until,
+        }),
+      ],
+      NOW,
+      TZ,
+    );
+    expect(undated).toMatchObject({ at_ms: Date.parse(snoozed_until), body: "Snoozed reminder" });
+  });
+
+  it("goes back to the due time once a snooze has passed", () => {
+    const [r] = remindersFor([note("a", { snoozed_until: "2026-12-14T03:00:00.000Z" })], NOW, TZ);
+    expect(r?.at_ms).toBe(Date.parse("2026-12-14T23:30:00.000Z"));
+  });
+
   it("falls back to the raw text when there is no title", () => {
     const [r] = remindersFor([note("a", { title: null, raw_text: "call mom 3pm" })], NOW, TZ);
     expect(r?.title).toBe("call mom 3pm");
@@ -76,6 +110,22 @@ describe("createSyncReminders", () => {
     });
     await sync();
     expect(setSchedule.mock.calls[0]?.[0].map((r) => r.id)).toEqual(["a"]);
+  });
+
+  it("adds the next daily digest when it is on", async () => {
+    const setSchedule = vi.fn<(reminders: Reminder[]) => Promise<void>>(async () => {});
+    const sync = createSyncReminders({
+      listNotes: async () => [note("a")],
+      setSchedule,
+      digest: async () => ({ enabled: true, time: "08:00" }),
+      now: () => NOW,
+      timeZone: () => TZ,
+    });
+    await sync();
+    expect(setSchedule.mock.calls[0]?.[0].map((r) => [r.id, r.kind])).toEqual([
+      ["a", "reminder"],
+      ["flow-digest", "digest"],
+    ]);
   });
 
   it("runs syncs one at a time, in order", async () => {

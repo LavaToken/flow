@@ -7,8 +7,10 @@
 //! In a bundled macOS app, reminders go through Apple's UserNotifications
 //! (swift/Notifications.swift): flow asks for permission the first time it has
 //! a reminder to schedule, banners show even while flow is in front, and a
-//! click opens the main window on that note. Elsewhere (and in `tauri dev`,
-//! which isn't a bundle) tauri-plugin-notification shows them.
+//! click opens the main window on that note. Reminder banners carry snooze
+//! buttons; a press goes to the capture window (which owns the database) as
+//! `notes://snooze`. Elsewhere (and in `tauri dev`, which isn't a bundle)
+//! tauri-plugin-notification shows them, without buttons.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -19,11 +21,19 @@ use tauri::async_runtime::JoinHandle;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use tauri_plugin_notification::NotificationExt;
 
-use crate::main_window;
+use crate::{capture, main_window};
 
 /// Sent to the main window with a note id when the user clicks its reminder
 /// (see `src/domain/events.ts`).
 pub const OPEN_NOTE_EVENT: &str = "notes://open";
+
+/// Sent to the capture window when a snooze button on a banner is pressed,
+/// with `{ id, option }` (see `src/domain/events.ts`).
+pub const SNOOZE_EVENT: &str = "notes://snooze";
+
+/// Sent to the capture window after a notification fires, with its id, so the
+/// next daily digest gets scheduled (no polling).
+pub const FIRED_EVENT: &str = "notifications://fired";
 
 /// Longest single sleep. Re-checking the wall clock this often means a Mac
 /// that slept past a due time still fires soon after it wakes.
@@ -36,6 +46,8 @@ pub struct Reminder {
     at_ms: f64,
     title: String,
     body: String,
+    /// `reminder` (snooze buttons) or `digest` (none).
+    kind: String,
 }
 
 #[derive(Default)]
@@ -83,9 +95,20 @@ async fn wait_until(at_ms: f64) {
 fn spawn<R: Runtime>(app: AppHandle<R>, reminder: Reminder) -> JoinHandle<()> {
     tauri::async_runtime::spawn(async move {
         wait_until(reminder.at_ms).await;
-        match deliver(&app, &reminder.id, &reminder.title, &reminder.body).await {
+        match deliver(
+            &app,
+            &reminder.id,
+            &reminder.title,
+            &reminder.body,
+            &reminder.kind,
+        )
+        .await
+        {
             Ok(()) => eprintln!("flow: showed reminder {}", reminder.id),
             Err(err) => eprintln!("flow: failed to show reminder {}: {err}", reminder.id),
+        }
+        if let Err(err) = app.emit_to(capture::WINDOW_LABEL, FIRED_EVENT, &reminder.id) {
+            eprintln!("flow: failed to report reminder {}: {err}", reminder.id);
         }
         let scheduler = app.state::<Scheduler>();
         let Ok(mut entries) = scheduler.entries.lock() else {
@@ -106,9 +129,10 @@ async fn deliver<R: Runtime>(
     id: &str,
     title: &str,
     body: &str,
+    kind: &str,
 ) -> Result<(), String> {
     if native::supported() {
-        return native::show(id, title, body).await;
+        return native::show(id, title, body, kind).await;
     }
     app.notification()
         .builder()
@@ -157,6 +181,37 @@ pub fn setup(app: &AppHandle) {
     native::setup(app);
 }
 
+/// What a snooze button sends to the capture window.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+struct SnoozeRequest {
+    id: String,
+    /// `10m`, `1h` or `tomorrow` (see `src/domain/snooze.ts`).
+    option: String,
+}
+
+/// The snooze option for a banner button's action id, if it is one.
+fn snooze_option(action: &str) -> Option<&str> {
+    match action.strip_prefix("snooze.")? {
+        option @ ("10m" | "1h" | "tomorrow") => Some(option),
+        _ => None,
+    }
+}
+
+/// Hands a snooze button press to the capture window, which saves it.
+fn snooze_note<R: Runtime>(app: &AppHandle<R>, id: &str, action: &str) {
+    let Some(option) = snooze_option(action) else {
+        eprintln!("flow: unknown notification action {action}");
+        return;
+    };
+    let request = SnoozeRequest {
+        id: id.to_string(),
+        option: option.to_string(),
+    };
+    if let Err(err) = app.emit_to(capture::WINDOW_LABEL, SNOOZE_EVENT, request) {
+        eprintln!("flow: failed to snooze {id}: {err}");
+    }
+}
+
 /// Opens the main window on the note whose reminder was clicked.
 fn open_note<R: Runtime>(app: &AppHandle<R>, id: &str) {
     if let Err(err) = main_window::show(app) {
@@ -190,7 +245,14 @@ pub fn open_notification_settings<R: Runtime>(app: AppHandle<R>) -> Result<(), S
 /// Shows a sample reminder now, from the settings view.
 #[tauri::command]
 pub async fn send_test_notification<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
-    deliver(&app, "flow-test", "flow", "Reminders will look like this.").await
+    deliver(
+        &app,
+        "flow-test",
+        "flow",
+        "Reminders will look like this.",
+        "reminder",
+    )
+    .await
 }
 
 /// Replaces the whole schedule: cancels reminders not in `reminders` (or
@@ -235,16 +297,18 @@ mod native {
     type BoolCallback = extern "C" fn(*mut c_void, bool);
     type TextCallback = extern "C" fn(*mut c_void, *const c_char);
     type OpenedCallback = extern "C" fn(*const c_char);
+    type ActionCallback = extern "C" fn(*const c_char, *const c_char);
 
     unsafe extern "C" {
         fn flow_notify_supported() -> bool;
-        fn flow_notify_setup(opened: OpenedCallback);
+        fn flow_notify_setup(opened: OpenedCallback, action: ActionCallback);
         fn flow_notify_request(context: *mut c_void, callback: BoolCallback);
         fn flow_notify_status(context: *mut c_void, callback: TextCallback);
         fn flow_notify_show(
             id: *const c_char,
             title: *const c_char,
             body: *const c_char,
+            kind: *const c_char,
             context: *mut c_void,
             callback: TextCallback,
         );
@@ -269,10 +333,26 @@ mod native {
         }
     }
 
+    extern "C" fn on_action(id: *const c_char, action: *const c_char) {
+        if id.is_null() || action.is_null() {
+            return;
+        }
+        // SAFETY: Swift passes NUL-terminated strings valid for this call.
+        let (id, action) = unsafe {
+            (
+                CStr::from_ptr(id).to_string_lossy().into_owned(),
+                CStr::from_ptr(action).to_string_lossy().into_owned(),
+            )
+        };
+        if let Some(app) = APP.get() {
+            super::snooze_note(app, &id, &action);
+        }
+    }
+
     pub fn setup(app: &AppHandle) {
         if APP.set(app.clone()).is_ok() {
-            // SAFETY: `on_opened` lives for the whole program.
-            unsafe { flow_notify_setup(on_opened) };
+            // SAFETY: both callbacks live for the whole program.
+            unsafe { flow_notify_setup(on_opened, on_action) };
         }
     }
 
@@ -321,14 +401,22 @@ mod native {
             .unwrap_or_else(|| "unsupported unknown".into())
     }
 
-    pub async fn show(id: &str, title: &str, body: &str) -> Result<(), String> {
+    pub async fn show(id: &str, title: &str, body: &str, kind: &str) -> Result<(), String> {
         let id = CString::new(id).map_err(|e| e.to_string())?;
         let title = CString::new(title).map_err(|e| e.to_string())?;
         let body = CString::new(body).map_err(|e| e.to_string())?;
+        let kind = CString::new(kind).map_err(|e| e.to_string())?;
         // SAFETY: Swift copies the strings before returning and hands the
         // context back to `on_text` exactly once.
         let error = text_call(|context| unsafe {
-            flow_notify_show(id.as_ptr(), title.as_ptr(), body.as_ptr(), context, on_text)
+            flow_notify_show(
+                id.as_ptr(),
+                title.as_ptr(),
+                body.as_ptr(),
+                kind.as_ptr(),
+                context,
+                on_text,
+            )
         })
         .await;
         error.map_or(Ok(()), Err)
@@ -370,7 +458,7 @@ mod native {
         "unsupported unknown".into()
     }
 
-    pub async fn show(_id: &str, _title: &str, _body: &str) -> Result<(), String> {
+    pub async fn show(_id: &str, _title: &str, _body: &str, _kind: &str) -> Result<(), String> {
         Err("system notifications are only used on macOS".into())
     }
 
@@ -407,7 +495,16 @@ mod tests {
             at_ms,
             title: format!("Title {id}"),
             body: "Due 3:30 PM".into(),
+            kind: "reminder".into(),
         }
+    }
+
+    #[test]
+    fn reads_snooze_actions() {
+        assert_eq!(snooze_option("snooze.10m"), Some("10m"));
+        assert_eq!(snooze_option("snooze.tomorrow"), Some("tomorrow"));
+        assert_eq!(snooze_option("snooze.forever"), None);
+        assert_eq!(snooze_option("open"), None);
     }
 
     #[test]

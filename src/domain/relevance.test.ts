@@ -25,6 +25,8 @@ function note(id: string, overrides: Partial<Note> = {}): Note {
     created_at: "2026-12-10T00:00:00.000Z",
     done_at: null,
     urgency: null,
+    recurrence: null,
+    snoozed_until: null,
     ...overrides,
   };
 }
@@ -104,5 +106,29 @@ describe("nextDueChange", () => {
     ];
     expect(nextDueChange(notes, NOW)?.toISOString()).toBe(inHours(2));
     expect(nextDueChange([note("x")], NOW)).toBeNull();
+  });
+
+  it("counts when a snooze ends", () => {
+    const notes = [
+      note("later", { due: inHours(5), due_confidence: "exact" }),
+      note("nap", { snoozed_until: inHours(1) }),
+    ];
+    expect(nextDueChange(notes, NOW)?.toISOString()).toBe(inHours(1));
+  });
+});
+
+describe("snooze term", () => {
+  it("sinks a snoozed note below awake ones until it wakes", () => {
+    const notes = [
+      note("nap", {
+        urgency: 3,
+        due: inHours(-1),
+        due_confidence: "exact",
+        snoozed_until: inHours(1),
+      }),
+      note("calm"),
+    ];
+    expect(ids(rankNotes(notes, NOW))).toEqual(["calm", "nap"]);
+    expect(ids(rankNotes(notes, new Date(Date.parse(inHours(2)))))).toEqual(["nap", "calm"]);
   });
 });

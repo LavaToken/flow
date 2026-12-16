@@ -15,6 +15,8 @@ function note(id: string, overrides: Partial<Note> = {}): Note {
     created_at: "2026-12-01T00:00:00.000Z",
     done_at: "2026-12-10T00:00:00.000Z",
     urgency: null,
+    recurrence: null,
+    snoozed_until: null,
     ...overrides,
   };
 }

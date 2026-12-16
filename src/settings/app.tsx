@@ -18,6 +18,11 @@ import {
   requestNotifications,
   sendTestNotification,
 } from "../notifications/bridge";
+import { notifyNoteSaved, notifyNotesChanged } from "../capture/bridge";
+import { createDataActions } from "../data/actions";
+import { backupInfo, openBackups, revealPath, saveExport, writeBackup } from "../data/bridge";
+import { createNotesRepository } from "../db/notes";
+import { tauriDriver } from "../db/tauriDriver";
 import { SettingsView, type SettingsSnapshot } from "./SettingsView";
 
 const notifications = {
@@ -25,6 +30,27 @@ const notifications = {
   request: requestNotifications,
   openSettings: openNotificationSettings,
   sendTest: sendTestNotification,
+};
+
+const notes = createNotesRepository(tauriDriver);
+const actions = createDataActions({
+  listNotes: () => notes.list(),
+  importNotes: (incoming) => notes.importNotes(incoming),
+  writeBackup,
+  saveExport,
+  onImported: (added) => {
+    notifyNotesChanged();
+    // Notes saved before they were sorted get sorted now (in the capture window).
+    for (const note of added) if (note.enrichment_status !== "done") notifyNoteSaved(note.id);
+  },
+});
+const data = {
+  exportNotes: actions.exportNotes,
+  backupNow: actions.backupNow,
+  importText: actions.importText,
+  backupInfo,
+  openBackups,
+  reveal: revealPath,
 };
 
 async function load(): Promise<SettingsSnapshot> {
@@ -64,6 +90,7 @@ export default function SettingsApp() {
       appleAvailability={appleAvailability}
       openAppleSettings={openAppleIntelligenceSettings}
       notifications={notifications}
+      data={data}
     />
   );
 }

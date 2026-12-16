@@ -1,4 +1,5 @@
 import type { ParseNote, ParseResult } from "../domain/parser";
+import { detectRecurrence, stripRecurrenceFromTitle } from "../domain/recurrence";
 import { assertValidTimeZone, extractDue } from "./dates";
 import { buildMessages, buildRetryMessages } from "./prompt";
 import type { LlmProvider } from "./provider";
@@ -67,13 +68,16 @@ export function createParseNote(provider: LlmProvider): ParseNote {
       if (result.ok) {
         const { meridiem } = result.value;
         const due = extractDue(text, now, tz, meridiem === "none" ? undefined : meridiem);
+        const repeat = detectRecurrence(text);
+        const title = repeat ? stripRecurrenceFromTitle(result.value.title) : result.value.title;
         return {
           ok: true,
           note: {
-            title: stripDateFromTitle(result.value.title, due.matched_text),
+            title: stripDateFromTitle(title, due.matched_text),
             domain: result.value.domain,
             due: due.due,
             due_confidence: due.due_confidence,
+            recurrence: repeat?.recurrence ?? null,
           },
         };
       }

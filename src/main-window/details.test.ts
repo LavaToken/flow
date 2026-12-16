@@ -18,6 +18,8 @@ function note(overrides: Partial<Note> = {}): Note {
     created_at: "2026-12-10T00:00:00.000Z",
     done_at: null,
     urgency: null,
+    recurrence: null,
+    snoozed_until: null,
     ...overrides,
   };
 }
@@ -31,6 +33,7 @@ describe("draftFromNote", () => {
       time: "15:30",
       domain: "career",
       urgency: null,
+      recurrence: "",
     });
     expect(draftFromNote(n, "Asia/Tokyo")).toMatchObject({ date: "2026-12-19", time: "08:30" });
   });
@@ -48,6 +51,7 @@ describe("draftFromNote", () => {
       time: "",
       domain: "",
       urgency: null,
+      recurrence: "",
     });
   });
 });

@@ -1,4 +1,5 @@
 import type { Note, Urgency } from "./note";
+import { snoozedUntil } from "./snooze";
 
 /**
  * How relevant a note is right now: the sum of independent terms, highest
@@ -27,7 +28,10 @@ export const URGENCY_POINTS: Record<Urgency | "unset", number> = {
   3: 45,
 };
 
-/** The default terms: deadline, then urgency. */
+/** Points while a note is snoozed: enough to sink it below every awake note. */
+export const SNOOZE_POINTS = -200;
+
+/** The default terms: deadline, urgency, and snooze. */
 export const RELEVANCE_TERMS: readonly RelevanceTerm[] = [
   {
     name: "deadline",
@@ -43,6 +47,10 @@ export const RELEVANCE_TERMS: readonly RelevanceTerm[] = [
   {
     name: "urgency",
     score: (note) => URGENCY_POINTS[note.urgency ?? "unset"],
+  },
+  {
+    name: "snooze",
+    score: (note, now) => (snoozedUntil(note, now) ? SNOOZE_POINTS : 0),
   },
 ];
 
@@ -80,16 +88,14 @@ export function rankNotes(
 
 /**
  * The next moment the ranking changes in a way worth redrawing for: the
- * soonest future due time among open notes (when it turns overdue). Null when
- * none is ahead.
+ * soonest future due time (when it turns overdue) or snooze end among open
+ * notes. Null when none is ahead.
  */
 export function nextDueChange(notes: readonly Note[], now: Date): Date | null {
-  let next: number | null = null;
-  for (const note of notes) {
-    if (note.status !== "open" || note.due === null || note.due_confidence === "none") continue;
-    const at = Date.parse(note.due);
-    if (Number.isNaN(at) || at <= now.getTime()) continue;
-    if (next === null || at < next) next = at;
-  }
-  return next === null ? null : new Date(next);
+  const ahead = notes
+    .filter((note) => note.status === "open")
+    .flatMap((note) => [note.due_confidence === "none" ? null : note.due, note.snoozed_until])
+    .map((iso) => (iso === null ? NaN : Date.parse(iso)))
+    .filter((at) => !Number.isNaN(at) && at > now.getTime());
+  return ahead.length === 0 ? null : new Date(Math.min(...ahead));
 }

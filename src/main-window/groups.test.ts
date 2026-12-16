@@ -18,6 +18,8 @@ function note(overrides: Partial<Note> = {}): Note {
     created_at: `2026-12-${String(10 + seq).padStart(2, "0")}T00:00:00.000Z`,
     done_at: null,
     urgency: null,
+    recurrence: null,
+    snoozed_until: null,
     ...overrides,
   };
 }

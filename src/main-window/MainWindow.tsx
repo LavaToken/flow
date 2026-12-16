@@ -9,23 +9,43 @@ import {
   type ReactNode,
 } from "react";
 import type { NoteDetails } from "../db/notes";
-import type { Note, NoteStatus } from "../domain/note";
+import { RECURRENCE_LABELS, type Note, type NoteStatus } from "../domain/note";
+import { formatSnooze, snoozedUntil, snoozeUntil, type SnoozeOption } from "../domain/snooze";
+import { DIGEST_ID } from "../notifications/digest";
 import { DEFAULT_HOTKEY, formatHotkey } from "../settings/hotkey";
-import { applyDetails, detailsToSave, draftFromNote, isDirty, type DetailsDraft } from "./details";
+import {
+  applyDetails,
+  describeDetails,
+  detailsToSave,
+  draftFromNote,
+  inverseDetails,
+  isDirty,
+  type DetailsDraft,
+} from "./details";
 import { ARCHIVE_DELAY_MS, archivedNotes } from "./archive";
 import { ArchiveView } from "./ArchiveView";
+import { filterCounts, filterNotes, type QuickFilter } from "./filters";
 import { formatDue, groupNotes, isUnsorted, noteLabel } from "./groups";
 import { LEAVE_MS, prefersReducedMotion, usePresence } from "./motion";
 import { NewNote } from "./NewNote";
 import { DoneControl } from "./DoneControl";
 import { NotePanel } from "./NotePanel";
+import { SearchBar } from "./SearchBar";
+import { UNDO_TOAST_MS, useUndo, type UndoEntry } from "./undo";
+import { UndoToast } from "./UndoToast";
 import { UrgencyMark } from "./UrgencyMark";
 import "./main-window.css";
 
 export interface MainWindowProps {
   loadNotes: () => Promise<Note[]>;
-  /** Marking a note done archives it (after ARCHIVE_DELAY_MS in the list). */
-  setStatus: (id: string, status: NoteStatus) => Promise<void>;
+  /**
+   * Marking a note done archives it (after ARCHIVE_DELAY_MS in the list).
+   * `doneAt` (ISO) keeps an earlier archive time when undo archives a note again.
+   * Ticking a repeating note resolves to the id of the next one it added.
+   */
+  setStatus: (id: string, status: NoteStatus, doneAt?: string) => Promise<unknown>;
+  /** Takes back ticking a repeating note: removes `nextId` and reopens `id`. */
+  undoRepeat?: (id: string, nextId: string) => Promise<void>;
   /** Permanently deletes an archived note. */
   deleteNote: (id: string) => Promise<void>;
   /**
@@ -86,6 +106,7 @@ function isField(target: EventTarget | null): boolean {
 export function MainWindow({
   loadNotes,
   setStatus,
+  undoRepeat,
   deleteNote,
   addNote,
   setDetails,
@@ -119,6 +140,18 @@ export function MainWindow({
     null,
   );
   const [error, setError] = useState<string | null>(null);
+  const onUndoError = useCallback((err: unknown) => {
+    setError(`Couldn't undo: ${message(err)}`);
+  }, []);
+  const history = useUndo(onUndoError);
+  const { push: pushUndo, forget: forgetUndo, undo: undoLast } = history;
+  /** Archived notes deleted moments ago: hidden, and deleted for good when the undo window ends. */
+  const [deleting, setDeleting] = useState<ReadonlySet<string>>(() => new Set());
+  const deletes = useRef(
+    new Map<string, { timer: ReturnType<typeof setTimeout>; run: () => void }>(),
+  );
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<QuickFilter | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const settings = usePresence(settingsOpen);
   const [archiveOpen, setArchiveOpen] = useState(false);
@@ -182,6 +215,41 @@ export function MainWindow({
     return onNotesChanged(() => void reload());
   }, [reload, onNotesChanged]);
 
+  /** Writes `details` to `note` (shown at once), with undo. Returns the note as saved. */
+  const saveDetails = useCallback(
+    (note: Note, details: NoteDetails): Note => {
+      const saved = applyDetails(note, details);
+      setNotes(notesRef.current?.map((n) => (n.id === note.id ? saved : n)) ?? null);
+      const back = inverseDetails(note, details);
+      void setDetails(note.id, details)
+        .then(
+          () =>
+            pushUndo({
+              label: `${describeDetails(details)} “${noteLabel(note)}”`,
+              undo: async () => {
+                await setDetails(note.id, back);
+                await reload();
+              },
+            }),
+          (err: unknown) => {
+            setError(`Couldn't save note: ${message(err)}`);
+          },
+        )
+        .then(reload);
+      return saved;
+    },
+    [setNotes, setDetails, reload, pushUndo],
+  );
+
+  /** Snoozes `note` (its reminder comes back later), or wakes it. */
+  const snooze = useCallback(
+    (note: Note, option: SnoozeOption | null) => {
+      const until = option === null ? null : snoozeUntil(option, new Date(), tz).toISOString();
+      saveDetails(note, { snoozed_until: until });
+    },
+    [saveDetails, tz],
+  );
+
   /** Writes the changed fields of `entry`. Returns the note as saved, or null if nothing changed. */
   const commit = useCallback(
     (entry: Draft): Note | null => {
@@ -200,16 +268,9 @@ export function MainWindow({
         return null;
       }
       if (Object.keys(details).length === 0) return null;
-      const saved = applyDetails(note, details);
-      setNotes(notesRef.current?.map((n) => (n.id === note.id ? saved : n)) ?? null);
-      void setDetails(note.id, details)
-        .catch((err: unknown) => {
-          setError(`Couldn't save note: ${message(err)}`);
-        })
-        .then(reload);
-      return saved;
+      return saveDetails(note, details);
     },
-    [tz, setNotes, setDetails, reload],
+    [tz, saveDetails],
   );
 
   /** Selects a note (opening its editor), or none. Saves edits to the note being left. */
@@ -268,10 +329,21 @@ export function MainWindow({
     [notes, lingering],
   );
   const archived = useMemo(
-    () => archivedNotes((notes ?? []).filter((n) => !lingering.has(n.id))),
-    [notes, lingering],
+    () => archivedNotes((notes ?? []).filter((n) => !lingering.has(n.id) && !deleting.has(n.id))),
+    [notes, lingering, deleting],
   );
-  const groups = useMemo(() => groupNotes(visible), [visible]);
+  const shown = useMemo(
+    () => filterNotes(visible, { query, filter }, new Date(), tz),
+    [visible, query, filter, tz],
+  );
+  const counts = useMemo(() => filterCounts(visible, new Date(), tz), [visible, tz]);
+  const searching = query.trim() !== "" || filter !== null;
+  const groups = useMemo(() => groupNotes(shown), [shown]);
+  const snoozeLabel = (note: Note) => {
+    const now = new Date();
+    const until = snoozedUntil(note, now);
+    return until ? formatSnooze(until, now, tz) : null;
+  };
   const order = useMemo(() => groups.flatMap((g) => g.notes), [groups]);
   const selectedIndex = order.findIndex((n) => n.id === selectedId);
   const selected = order[selectedIndex];
@@ -302,13 +374,24 @@ export function MainWindow({
         );
       }
       try {
-        await setStatus(note.id, next);
+        const nextId = await setStatus(note.id, next);
+        if (next === "done") {
+          pushUndo({
+            label: `Done: “${noteLabel(note)}”`,
+            undo: async () => {
+              stopLinger(note.id);
+              if (typeof nextId === "string" && undoRepeat) await undoRepeat(note.id, nextId);
+              else await setStatus(note.id, "open");
+              await reload();
+            },
+          });
+        }
       } catch (err) {
         setError(`Couldn't update note: ${message(err)}`);
       }
       await reload();
     },
-    [setNotes, setStatus, reload, setLinger, stopLinger, select],
+    [setNotes, setStatus, undoRepeat, reload, setLinger, stopLinger, select, pushUndo],
   );
 
   const restore = useCallback(
@@ -320,26 +403,75 @@ export function MainWindow({
       );
       try {
         await setStatus(note.id, "open");
+        pushUndo({
+          label: `Restored “${noteLabel(note)}”`,
+          undo: async () => {
+            await setStatus(note.id, "done", note.done_at ?? undefined);
+            await reload();
+          },
+        });
       } catch (err) {
         setError(`Couldn't restore note: ${message(err)}`);
       }
       await reload();
     },
-    [setNotes, setStatus, reload],
+    [setNotes, setStatus, reload, pushUndo],
   );
 
+  const markDeleting = useCallback((id: string, on: boolean) => {
+    setDeleting((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
+
+  /**
+   * Hides an archived note at once and deletes it for good when the undo
+   * window ends (or when this window closes). Undo keeps it.
+   */
   const remove = useCallback(
-    async (note: Note) => {
-      setNotes(notesRef.current?.filter((n) => n.id !== note.id) ?? null);
-      try {
-        await deleteNote(note.id);
-      } catch (err) {
-        setError(`Couldn't delete note: ${message(err)}`);
-      }
-      await reload();
+    (note: Note) => {
+      markDeleting(note.id, true);
+      const entry: UndoEntry = {
+        label: `Deleted “${noteLabel(note)}”`,
+        undo: () => {
+          const pending = deletes.current.get(note.id);
+          if (pending) {
+            clearTimeout(pending.timer);
+            deletes.current.delete(note.id);
+            markDeleting(note.id, false);
+          }
+          return Promise.resolve();
+        },
+      };
+      const run = () => {
+        deletes.current.delete(note.id);
+        forgetUndo(entry);
+        void deleteNote(note.id)
+          .catch((err: unknown) => {
+            setError(`Couldn't delete note: ${message(err)}`);
+          })
+          .then(reload)
+          .then(() => markDeleting(note.id, false));
+      };
+      deletes.current.set(note.id, { timer: setTimeout(run, UNDO_TOAST_MS), run });
+      pushUndo(entry);
     },
-    [setNotes, deleteNote, reload],
+    [deleteNote, reload, markDeleting, pushUndo, forgetUndo],
   );
+
+  // Deletes still waiting when the window goes away happen now.
+  useEffect(() => {
+    const pending = deletes.current;
+    return () => {
+      pending.forEach(({ timer, run }) => {
+        clearTimeout(timer);
+        run();
+      });
+    };
+  }, []);
 
   const showSettings = useCallback(() => {
     select(null);
@@ -358,6 +490,14 @@ export function MainWindow({
     return onOpenNoteRequested((id) => {
       setSettingsOpen(false);
       setArchiveOpen(false);
+      if (id === DIGEST_ID) {
+        // The daily digest: show what's due today.
+        select(null);
+        setQuery("");
+        setFilter("today");
+        void reload();
+        return;
+      }
       void reload().then(() => {
         if (notesRef.current?.some((n) => n.id === id && n.status === "open")) select(id);
       });
@@ -378,6 +518,26 @@ export function MainWindow({
         showSettings();
         return;
       }
+      if (event.key === "f" && (event.metaKey || event.ctrlKey) && !event.altKey) {
+        event.preventDefault();
+        if (settingsOpen) return;
+        const field = archiveOpen ? archiveSearchRef.current : searchRef.current;
+        field?.focus();
+        field?.select();
+        return;
+      }
+      if (
+        event.key.toLowerCase() === "z" &&
+        (event.metaKey || event.ctrlKey) &&
+        !event.shiftKey &&
+        !event.altKey &&
+        !isField(event.target) &&
+        !settingsOpen
+      ) {
+        event.preventDefault();
+        void undoLast();
+        return;
+      }
       if (layerOpen) {
         if (event.key === "Escape" && !modified) {
           event.preventDefault();
@@ -388,6 +548,11 @@ export function MainWindow({
       }
       // Fields in the editor keep their keys; a focused button keeps Space and Enter.
       if (isField(event.target) || modified) return;
+      if (event.key === "/") {
+        event.preventDefault();
+        searchRef.current?.focus();
+        return;
+      }
       if (event.key === "n" && newNoteRef.current) {
         event.preventDefault();
         select(null);
@@ -453,11 +618,18 @@ export function MainWindow({
     editTitle,
     renderSettings,
     settingsOpen,
+    archiveOpen,
     layerOpen,
     showSettings,
     hideSettings,
     hideArchive,
+    undoLast,
   ]);
+
+  // A search or filter that hides the selected note closes its details.
+  useEffect(() => {
+    if (selectedId && !order.some((n) => n.id === selectedId)) select(null);
+  }, [order, selectedId, select]);
 
   useEffect(() => {
     if (selectedId)
@@ -465,6 +637,8 @@ export function MainWindow({
   }, [selectedId]);
 
   const newNoteRef = useRef<HTMLInputElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const archiveSearchRef = useRef<HTMLInputElement>(null);
   const settingsRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (settingsOpen) settingsRef.current?.focus();
@@ -528,6 +702,32 @@ export function MainWindow({
             {error}
           </p>
         )}
+        {visible.length > 0 && (
+          <SearchBar
+            ref={searchRef}
+            query={query}
+            filter={filter}
+            counts={counts}
+            onQuery={setQuery}
+            onFilter={setFilter}
+            onEnterList={() => select(order[0]?.id ?? null)}
+          />
+        )}
+        {searching && visible.length > 0 && shown.length === 0 && (
+          <p className="notes-empty">
+            No notes match.{" "}
+            <button
+              type="button"
+              className="notes-link"
+              onClick={() => {
+                setQuery("");
+                setFilter(null);
+              }}
+            >
+              Show all
+            </button>
+          </p>
+        )}
         {notes !== null && notes.length > 0 && visible.length === 0 && (
           <p className="notes-empty">All done. Ticked notes are in the Archive.</p>
         )}
@@ -562,6 +762,8 @@ export function MainWindow({
                       ? { caret: editingTitle.caret }
                       : null
                   }
+                  snoozedLabel={snoozeLabel(note)}
+                  onSnooze={(option) => snooze(note, option)}
                   onSelect={() => select(note.id)}
                   onEditTitle={(caret) => editTitle(note, caret)}
                   onFinishTitle={finishTitle}
@@ -630,12 +832,20 @@ export function MainWindow({
             </button>
           </header>
           <ArchiveView
+            searchRef={archiveSearchRef}
             notes={archived}
             now={new Date()}
             onRestore={(note) => void restore(note)}
-            onDelete={(note) => void remove(note)}
+            onDelete={remove}
           />
         </div>
+      )}
+      {history.toast && !settingsOpen && (
+        <UndoToast
+          key={history.toast.label}
+          label={history.toast.label}
+          onUndo={() => void undoLast()}
+        />
       )}
     </>
   );
@@ -661,6 +871,9 @@ interface NoteRowProps {
   onChange: (values: DetailsDraft) => void;
   onSave: () => void;
   onRevert: () => void;
+  /** "3:40 PM" while snoozed, else null. */
+  snoozedLabel: string | null;
+  onSnooze: (option: SnoozeOption | null) => void;
 }
 
 function NoteRow({
@@ -678,6 +891,8 @@ function NoteRow({
   onChange,
   onSave,
   onRevert,
+  snoozedLabel,
+  onSnooze,
 }: NoteRowProps) {
   const panel = usePresence(selected);
   const done = note.status === "done";
@@ -740,7 +955,19 @@ function NoteRow({
           <span className="note-tag">couldn&apos;t sort</span>
         )}
         <UrgencyMark urgency={note.urgency} />
-        {due && <span className="note-due">{due}</span>}
+        {note.recurrence && (
+          <svg
+            className="note-repeat"
+            viewBox="0 0 16 16"
+            role="img"
+            aria-label={`Repeats: ${RECURRENCE_LABELS[note.recurrence].toLowerCase()}`}
+          >
+            <title>{RECURRENCE_LABELS[note.recurrence]}</title>
+            <path d="M3 7.5a5 5 0 0 1 8.6-3.4L13 5.5M13 2.5v3h-3M13 8.5a5 5 0 0 1-8.6 3.4L3 10.5M3 13.5v-3h3" />
+          </svg>
+        )}
+        {snoozedLabel && <span className="note-due note-snoozed">Snoozed · {snoozedLabel}</span>}
+        {due && !snoozedLabel && <span className="note-due">{due}</span>}
       </div>
       {panel.mounted && (
         <NotePanel
@@ -750,6 +977,8 @@ function NoteRow({
           onChange={onChange}
           onSave={onSave}
           onRevert={onRevert}
+          snoozedLabel={snoozedLabel}
+          {...(done ? {} : { onSnooze })}
         />
       )}
     </li>

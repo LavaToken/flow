@@ -10,6 +10,7 @@ import {
   notifyNotesChanged,
   onCaptureShown,
   onNoteSaved,
+  onNotesChangedEvent,
 } from "./capture/bridge";
 import { createNotesRepository } from "./db/notes";
 import { tauriDriver, warmUp } from "./db/tauriDriver";
@@ -17,12 +18,20 @@ import { MainApp } from "./main-window/MainApp";
 import { onNotesChanged } from "./main-window/bridge";
 import { cropOut, expandMini, fitMiniHeight, onMiniShown } from "./mini/bridge";
 import { MiniWindow } from "./mini/MiniWindow";
-import { setNotificationSchedule } from "./notifications/bridge";
+import {
+  onNotificationFired,
+  onSnoozeRequested,
+  setNotificationSchedule,
+} from "./notifications/bridge";
+import { DIGEST_ID, digestSettings } from "./notifications/digest";
+import { snoozeUntil } from "./domain/snooze";
 import { createSyncReminders } from "./notifications/schedule";
+import { nextOccurrence } from "./domain/recurrence";
 import { onSettingsChanged } from "./settings/bridge";
 import { watchForUpdates } from "./update/install";
 
 const notes = createNotesRepository(tauriDriver);
+const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 const label = getCurrentWindow().label;
 const isCapture = label === "capture";
 const isMini = label === "mini";
@@ -30,11 +39,22 @@ document.documentElement.dataset.window = label;
 // macOS draws real glass behind the capture bar, so it can use a lighter tint.
 document.documentElement.dataset.platform = /Mac/.test(navigator.userAgent) ? "mac" : "other";
 
-// Reminders are recomputed from the database after every change; the Rust
-// side keeps the timers (see src-tauri/src/notifications.rs).
+/** Digest settings from settings.json (the parser loads lazily, like the LLM code). */
+async function readDigest() {
+  const [{ loadLlmEnv }, { parseSettings }] = await Promise.all([
+    import("./enrichment/bridge"),
+    import("./enrichment/settings"),
+  ]);
+  const { settings } = await loadLlmEnv();
+  return digestSettings(settings === null ? {} : parseSettings(settings));
+}
+
+// Reminders and the next daily digest are recomputed from the database after
+// every change; the Rust side keeps the timers (see src-tauri/src/notifications.rs).
 const syncReminders = createSyncReminders({
   listNotes: () => notes.list(),
   setSchedule: setNotificationSchedule,
+  digest: readDigest,
 });
 
 function onNoteChanged() {
@@ -46,6 +66,21 @@ if (isCapture) {
   warmUp();
   // Restore reminders on startup. The capture window lives as long as the app.
   void syncReminders();
+  // Any window changed notes (an import, an edit): bring reminders up to date.
+  onNotesChangedEvent(() => void syncReminders());
+  // A backup of every note, at most one a day (see src-tauri/src/backup.rs).
+  void Promise.all([import("./data/actions"), import("./data/bridge")])
+    .then(([{ createDataActions }, { writeBackup, saveExport }]) =>
+      createDataActions({
+        listNotes: () => notes.list(),
+        importNotes: (incoming) => notes.importNotes(incoming),
+        writeBackup,
+        saveExport,
+      }).autoBackup(),
+    )
+    .catch((err: unknown) => {
+      console.warn("flow: could not back up notes", err);
+    });
   // One quiet update check. The new version starts on the next launch.
   void import("@tauri-apps/plugin-updater")
     .then(({ check }) => watchForUpdates(check))
@@ -79,9 +114,24 @@ const enrichment = isCapture
       })
   : Promise.resolve(null);
 
-// Settings were saved (in the main window): switch provider without a restart.
+// Settings were saved (in the main window): switch provider without a restart,
+// and move the digest.
 if (isCapture) {
-  onSettingsChanged(() => void enrichment.then((e) => e?.reload()));
+  onSettingsChanged(() => {
+    void enrichment.then((e) => e?.reload());
+    void syncReminders();
+  });
+  // A snooze button on a banner. The capture window owns the schedule.
+  onSnoozeRequested((id, option) => {
+    const until = snoozeUntil(option, new Date(), timeZone()).toISOString();
+    notes.setDetails(id, { snoozed_until: until }).then(onNoteChanged, (err: unknown) => {
+      console.warn(`flow: could not snooze ${id}`, err);
+    });
+  });
+  // The digest went out: schedule tomorrow's.
+  onNotificationFired((id) => {
+    if (id === DIGEST_ID) void syncReminders();
+  });
 }
 
 // Notes typed into the main window's own field: enrich them here too.
@@ -110,9 +160,27 @@ async function loadNotes() {
 async function deleteNote(id: string) {
   await notes.deleteArchived(id);
 }
-async function setNoteStatus(id: string, status: NoteStatus) {
-  await notes.setStatus(id, status);
+/**
+ * Ticks or reopens a note. Ticking a repeating note archives it and adds the
+ * next one: resolves to that note's id (for undo).
+ */
+async function setNoteStatus(id: string, status: NoteStatus, doneAt?: string) {
+  let nextId: string | null = null;
+  const note = status === "done" ? await notes.get(id) : null;
+  const now = new Date();
+  const next = note ? nextOccurrence(note, now, timeZone()) : null;
+  if (note?.status === "open" && next) {
+    nextId = (await notes.completeRecurring(id, next, now))?.id ?? null;
+  } else {
+    await notes.setStatus(id, status, doneAt === undefined ? now : new Date(doneAt));
+  }
   // The other list (main or crop-out) reloads when it is next shown; tell it now too.
+  notifyNotesChanged();
+  void syncReminders();
+  return nextId;
+}
+async function undoRepeat(id: string, nextId: string) {
+  await notes.undoRecurring(id, nextId);
   notifyNotesChanged();
   void syncReminders();
 }
@@ -134,12 +202,14 @@ root.render(
         onNotesChanged={onNotesChanged}
         onShown={onMiniShown}
         expand={() => void expandMini()}
+        snooze={(id, until) => notes.setDetails(id, { snoozed_until: until }).then(onNoteChanged)}
         fitHeight={fitMiniHeight}
       />
     ) : (
       <MainApp
         loadNotes={loadNotes}
         setStatus={setNoteStatus}
+        undoRepeat={undoRepeat}
         deleteNote={deleteNote}
         addNote={saveNote}
         setDetails={setNoteDetails}

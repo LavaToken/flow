@@ -20,6 +20,8 @@ function note(id: string, overrides: Partial<Note> = {}): Note {
     created_at: "2026-12-10T00:00:00.000Z",
     done_at: null,
     urgency: null,
+    recurrence: null,
+    snoozed_until: null,
     ...overrides,
   };
 }
@@ -112,6 +114,21 @@ describe("MiniWindow", () => {
     await waitFor(() => expect(titles()).toEqual(["Title a"]), {
       timeout: MINI_TICK_MS + 1000,
     });
+  });
+
+  it("snoozes a note for an hour, which sinks it and shows until when", async () => {
+    const user = userEvent.setup();
+    let current = [note("a"), note("b", { urgency: 3 })];
+    const snooze = vi.fn(async (id: string, until: string) => {
+      current = current.map((n) => (n.id === id ? { ...n, snoozed_until: until } : n));
+    });
+    setup(current, { snooze, loadNotes: async () => current });
+    await waitFor(() => expect(titles()).toEqual(["Title b", "Title a"]));
+    await user.click(screen.getByRole("button", { name: "Snooze Title b for an hour" }));
+    expect(snooze).toHaveBeenCalledWith("b", inHours(1));
+    await waitFor(() => expect(titles()).toEqual(["Title a", "Title b"]));
+    expect(screen.getByText("Snoozed · 11:00 AM")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Snooze Title b/ })).not.toBeInTheDocument();
   });
 
   it("reloads when shown and when notes change, and expands back", async () => {

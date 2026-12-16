@@ -3,8 +3,8 @@ import { PROVIDER_NAMES } from "../llm/config";
 
 /**
  * `settings.json` in the app's config folder: the LLM provider (Apple's
- * on-device model when none is set and it's available) and the capture
- * hotkey. API keys are never stored here: they live in the OS keychain (see
+ * on-device model when none is set and it's available), the capture hotkey and
+ * the daily digest. API keys are never stored here: they live in the OS keychain (see
  * src-tauri/src/keychain.rs), or come from FLOW_LLM_API_KEY / ANTHROPIC_API_KEY.
  * Launch at login lives in the OS too (see src-tauri/src/login.rs).
  */
@@ -28,6 +28,18 @@ export const SettingsSchema = z
       .object({
         /** Global shortcut as a Tauri accelerator, e.g. "CmdOrCtrl+Shift+Space". */
         hotkey: z.string().trim().min(1).optional(),
+      })
+      .strict()
+      .optional(),
+    /** The daily digest notification (on at 08:00 when left out). */
+    digest: z
+      .object({
+        enabled: z.boolean().optional(),
+        /** Local time of day, 24-hour `HH:MM`. */
+        time: z
+          .string()
+          .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "use HH:MM")
+          .optional(),
       })
       .strict()
       .optional(),

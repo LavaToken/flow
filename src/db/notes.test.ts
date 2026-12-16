@@ -33,6 +33,8 @@ describe("migrations", () => {
       "created_at",
       "done_at",
       "urgency",
+      "recurrence",
+      "snoozed_until",
     ]);
   });
 
@@ -80,6 +82,8 @@ describe("notes.create", () => {
       created_at: "2026-12-11T17:30:00.000Z",
       done_at: null,
       urgency: null,
+      recurrence: null,
+      snoozed_until: null,
     });
     expect(await notes.get("n1")).toEqual(note);
   });
@@ -147,6 +151,7 @@ const PARSED: ParsedNote = {
   domain: "school",
   due: "2026-12-11T17:00:00.000Z",
   due_confidence: "fuzzy",
+  recurrence: null,
 };
 
 describe("notes.listUnenriched", () => {
@@ -428,5 +433,142 @@ describe("archive", () => {
     expect(await notes.purgeArchived(NOW)).toBe(1);
     expect((await notes.list()).map((n) => n.id).sort()).toEqual(["open", "recent"]);
     expect(await notes.purgeArchived(NOW)).toBe(0);
+  });
+});
+
+describe("repeating notes", () => {
+  const NOW = new Date("2026-12-16T19:00:00.000Z");
+  const NEXT = { id: "n2", due: "2026-12-17T17:00:00.000Z", due_confidence: "fuzzy" as const };
+
+  it("rejects an unknown rule in code and in the schema", async () => {
+    await notes.create("x", { id: "n1" });
+    await expect(
+      notes.setDetails("n1", { recurrence: "hourly" as unknown as "daily" }),
+    ).rejects.toBeInstanceOf(RangeError);
+    expect(() =>
+      raw.prepare("UPDATE notes SET recurrence = 'hourly' WHERE id = 'n1'").run(),
+    ).toThrow(/CHECK constraint/);
+  });
+
+  it("takes the rule from enrichment unless the user set one", async () => {
+    await notes.create("gym every day", { id: "a" });
+    await notes.completeEnrichment("a", { ...PARSED, recurrence: "daily" });
+    expect((await notes.get("a"))?.recurrence).toBe("daily");
+
+    await notes.create("gym every day", { id: "b" });
+    await notes.setDetails("b", { recurrence: "weekly" });
+    await notes.completeEnrichment("b", { ...PARSED, recurrence: "daily" });
+    expect((await notes.get("b"))?.recurrence).toBe("weekly");
+  });
+
+  it("archives the ticked note and adds the next one with the rule", async () => {
+    await notes.create("gym every day", { id: "n1" });
+    await notes.completeEnrichment("n1", { ...PARSED, title: "Gym", recurrence: "daily" });
+    await notes.setDetails("n1", { urgency: 2, snoozed_until: "2026-12-16T20:00:00.000Z" });
+
+    const next = await notes.completeRecurring("n1", NEXT, NOW);
+    expect(next).toMatchObject({
+      id: "n2",
+      raw_text: "gym every day",
+      title: "Gym",
+      domain: "school",
+      due: NEXT.due,
+      due_confidence: "fuzzy",
+      status: "open",
+      enrichment_status: "done",
+      created_at: NOW.toISOString(),
+      urgency: 2,
+      recurrence: "daily",
+      snoozed_until: null,
+    });
+    expect(await notes.get("n1")).toMatchObject({
+      raw_text: "gym every day",
+      status: "done",
+      done_at: NOW.toISOString(),
+      recurrence: null,
+      snoozed_until: null,
+    });
+  });
+
+  it("does nothing for a one-off or archived note", async () => {
+    await notes.create("x", { id: "n1" });
+    expect(await notes.completeRecurring("n1", NEXT, NOW)).toBeNull();
+    await notes.setDetails("n1", { recurrence: "daily" });
+    await notes.setStatus("n1", "done");
+    expect(await notes.completeRecurring("n1", NEXT, NOW)).toBeNull();
+    expect(await notes.list()).toHaveLength(1);
+  });
+
+  it("undo deletes the copy and reopens the note with its rule", async () => {
+    await notes.create("gym every day", { id: "n1" });
+    await notes.setDetails("n1", { recurrence: "daily" });
+    await notes.completeRecurring("n1", NEXT, NOW);
+
+    await notes.undoRecurring("n1", "n2");
+    expect((await notes.list()).map((n) => n.id)).toEqual(["n1"]);
+    expect(await notes.get("n1")).toMatchObject({
+      status: "open",
+      done_at: null,
+      recurrence: "daily",
+    });
+  });
+});
+
+describe("snooze", () => {
+  it("sets and clears snoozed_until, normalized to UTC", async () => {
+    await notes.create("x", { id: "n1" });
+    await notes.setDetails("n1", { snoozed_until: "2026-12-16T12:00:00-08:00" });
+    expect((await notes.get("n1"))?.snoozed_until).toBe("2026-12-16T20:00:00.000Z");
+    await notes.setDetails("n1", { snoozed_until: null });
+    expect((await notes.get("n1"))?.snoozed_until).toBeNull();
+    await expect(notes.setDetails("n1", { snoozed_until: "later" })).rejects.toBeInstanceOf(
+      RangeError,
+    );
+  });
+
+  it("wakes when the due date changes or the note is ticked", async () => {
+    await notes.create("x", { id: "n1" });
+    const snooze = { snoozed_until: "2026-12-16T20:00:00.000Z" };
+    await notes.setDetails("n1", snooze);
+    await notes.setDetails("n1", { urgency: 3 });
+    expect((await notes.get("n1"))?.snoozed_until).toBe(snooze.snoozed_until);
+    await notes.setDetails("n1", { due: null });
+    expect((await notes.get("n1"))?.snoozed_until).toBeNull();
+
+    await notes.setDetails("n1", snooze);
+    await notes.setStatus("n1", "done");
+    expect((await notes.get("n1"))?.snoozed_until).toBeNull();
+  });
+});
+
+describe("title undo", () => {
+  it("clears a title so the note shows what was typed", async () => {
+    await notes.create("call scott", { id: "n1" });
+    await notes.setDetails("n1", { title: "Call Scott" });
+    await notes.setDetails("n1", { title: null });
+    expect(await notes.get("n1")).toMatchObject({ title: null, raw_text: "call scott" });
+  });
+});
+
+describe("import", () => {
+  it("adds notes with every field and skips ids already here", async () => {
+    const mine = await notes.create("mine", { id: "same" });
+    const incoming = [
+      { ...mine, raw_text: "theirs" },
+      {
+        ...mine,
+        id: "new",
+        raw_text: "imported",
+        title: "Imported",
+        status: "done" as const,
+        done_at: "2026-12-01T00:00:00.000Z",
+        urgency: 2 as const,
+        recurrence: "weekly" as const,
+      },
+    ];
+    expect(await notes.importNotes(incoming)).toBe(1);
+    expect((await notes.get("same"))?.raw_text).toBe("mine");
+    expect(await notes.get("new")).toEqual(incoming[1]);
+    expect(await notes.importNotes(incoming)).toBe(0);
   });
 });

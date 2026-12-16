@@ -1,8 +1,8 @@
-import type { Domain, DueConfidence } from "./note";
+import type { Domain, DueConfidence, Recurrence } from "./note";
 
 /**
- * Structured fields extracted from a note. Dates come from chrono-node;
- * title and domain come from the LLM. Implemented in `src/llm`.
+ * Structured fields extracted from a note. Dates come from chrono-node and the
+ * repeat rule from fixed phrases; title and domain come from the LLM. Implemented in `src/llm`.
  */
 export interface ParsedNote {
   title: string;
@@ -10,6 +10,8 @@ export interface ParsedNote {
   /** UTC ISO 8601 instant, or null. */
   due: string | null;
   due_confidence: DueConfidence;
+  /** From plain phrases ("every monday", "daily"); see src/domain/recurrence.ts. */
+  recurrence: Recurrence | null;
 }
 
 export type ParseFailureReason =

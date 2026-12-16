@@ -170,3 +170,48 @@ html[data-platform="mac"] .mini {
     animation: none;
   }
 }
+
+/* Snooze for an hour: shows on hover or focus. */
+.mini-snooze {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 20px;
+  margin-left: auto;
+  padding: 0;
+  color: inherit;
+  background: none;
+  border: none;
+  border-radius: 6px;
+  opacity: 0;
+  transition:
+    opacity 160ms var(--ease-out-ios),
+    background-color 160ms var(--ease-out-ios);
+}
+
+.mini-note:hover .mini-snooze,
+.mini-snooze:focus-visible {
+  opacity: 0.6;
+}
+
+.mini-snooze:hover {
+  opacity: 1;
+  background: color-mix(in srgb, CanvasText 8%, transparent);
+}
+
+.mini-snooze svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mini-snooze {
+    transition: none;
+  }
+}

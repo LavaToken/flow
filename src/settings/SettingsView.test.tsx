@@ -181,6 +181,23 @@ describe("SettingsView", () => {
     expect(props.saveSettings).not.toHaveBeenCalled();
   });
 
+  it("saves the daily digest right away, keeping the rest of settings.json", async () => {
+    const user = userEvent.setup();
+    const { props, saved } = setup();
+    const toggle = await screen.findByRole("switch", { name: /Morning summary/ });
+    expect(toggle).toBeChecked();
+    expect(screen.getByLabelText("Digest time")).toHaveValue("08:00");
+
+    await user.click(toggle);
+    expect(saved()).toMatchObject({
+      llm: { model: "llama3.2:latest", timeout_ms: 5000 },
+      digest: { enabled: false, time: "08:00" },
+    });
+    expect(props.notifyChanged).toHaveBeenCalled();
+    expect(screen.queryByLabelText("Digest time")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+
   it("turns launch at login on right away", async () => {
     const user = userEvent.setup();
     const { props } = setup();

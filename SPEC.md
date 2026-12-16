@@ -12,6 +12,10 @@ and sorting them out later.
 4. An **expanded view** lists all notes grouped by domain.
 5. **Local notifications** fire for items with due times, as banners.
 6. A **crop-out window** keeps the few most relevant notes on top of every app.
+7. Notes can **repeat** (daily, weekdays, weekly, monthly, yearly) and be **snoozed**; a
+   **daily digest** sums up what's overdue and due today.
+8. Notes stay the user's: **export** (JSON, CSV), daily **backups** and **import**, with no
+   account.
 
 ## Stack
 
@@ -23,19 +27,21 @@ and sorting them out later.
 
 Table `notes` (see `src-tauri/migrations/`):
 
-| Field               | Type                                                  | Notes                                |
-| ------------------- | ----------------------------------------------------- | ------------------------------------ |
-| `id`                | text (UUID)                                           | Primary key                          |
-| `raw_text`          | text                                                  | Exactly what the user typed, trimmed |
-| `title`             | text or null                                          | Set by enrichment (LLM)              |
-| `domain`            | `school` \| `career` \| `personal` \| `other` or null | Set by enrichment (LLM)              |
-| `due`               | ISO 8601 or null                                      | Set by enrichment (chrono-node)      |
-| `due_confidence`    | `exact` \| `fuzzy` \| `none`                          | Defaults to `none`                   |
-| `status`            | `open` \| `done`                                      | Defaults to `open`                   |
-| `enrichment_status` | `pending` \| `done` \| `failed`                       | Defaults to `pending`                |
-| `created_at`        | ISO 8601 (UTC)                                        | Set on insert                        |
-| `done_at`           | ISO 8601 (UTC) or null                                | When marked done (archived)          |
-| `urgency`           | `1` (low) \| `2` (medium) \| `3` (high) or null       | Set by the user only                 |
+| Field               | Type                                                               | Notes                                |
+| ------------------- | ------------------------------------------------------------------ | ------------------------------------ |
+| `id`                | text (UUID)                                                        | Primary key                          |
+| `raw_text`          | text                                                               | Exactly what the user typed, trimmed |
+| `title`             | text or null                                                       | Set by enrichment (LLM)              |
+| `domain`            | `school` \| `career` \| `personal` \| `other` or null              | Set by enrichment (LLM)              |
+| `due`               | ISO 8601 or null                                                   | Set by enrichment (chrono-node)      |
+| `due_confidence`    | `exact` \| `fuzzy` \| `none`                                       | Defaults to `none`                   |
+| `status`            | `open` \| `done`                                                   | Defaults to `open`                   |
+| `enrichment_status` | `pending` \| `done` \| `failed`                                    | Defaults to `pending`                |
+| `created_at`        | ISO 8601 (UTC)                                                     | Set on insert                        |
+| `done_at`           | ISO 8601 (UTC) or null                                             | When marked done (archived)          |
+| `urgency`           | `1` (low) \| `2` (medium) \| `3` (high) or null                    | Set by the user only                 |
+| `recurrence`        | `daily` \| `weekdays` \| `weekly` \| `monthly` \| `yearly` or null | Enrichment (fixed phrases) or user   |
+| `snoozed_until`     | ISO 8601 (UTC) or null                                             | Reminder comes back then             |
 
 ## Principles
 
@@ -78,17 +84,33 @@ Table `notes` (see `src-tauri/migrations/`):
       own group), mark done / reopen, open from tray or dock. Each note's details set an
       urgency (Low / Medium / High). The crop-out button swaps the window for a small
       always-on-top one listing the five most relevant open notes (deadline + urgency,
-      `src/domain/relevance.ts`).
+      `src/domain/relevance.ts`). Search (⌘F) and quick filters (Overdue, Today, This
+      week, High urgency, Unsorted), also in the Archive. Undo (toast and ⌘Z) for ticks,
+      restores, Archive deletes (delayed 5 s instead of a confirm) and detail edits.
+      Repeating notes: ticking one archives it and adds the next (`src/domain/recurrence.ts`,
+      steps counted from the due date in the user's zone; missed ones are skipped).
 - [x] **M5 — Notifications.** Local notifications for open notes with a due time;
       rescheduled when notes change. On macOS they go through UserNotifications: flow asks
       for permission at the first reminder, banners show even while flow is in front, a
       click opens the note, and Settings shows the status with a link to System Settings.
+      Snooze (10 min, 1 hour, tomorrow 9:00) from banner buttons, the details and the
+      crop-out window; a snoozed note sinks in the ranking until it wakes. A daily digest
+      (on at 08:00 by default, settings.json `digest`) fires only when something is overdue
+      or due that day; the next one is scheduled after each fires (no polling).
 - [ ] **M6 — Settings.** LLM endpoint, model and API key (stored in the OS keychain),
-      configurable hotkey, launch at login.
+      configurable hotkey, launch at login. Your notes: export to Downloads (JSON keeps
+      every field, CSV for spreadsheets), a JSON backup at launch (at most one a day, last 7
+      kept, plus Back up now), and import from an export or backup that only adds notes.
 - [ ] **M7 — Release.** Signed and notarized macOS builds, then Windows and Linux; app
       icon; auto-update.
 
 ## Future work
+
+- **Calendar export (paused).** One-way export of notes with a due date to Apple Calendar
+  (EventKit, permission prompt) and Google Calendar (OAuth with PKCE, token in the
+  keychain), into a "flow" calendar. No flow account: each service signs in on its own.
+  It would be the first network call besides the LLM endpoint and the update check, so
+  it must be opt-in.
 
 - **Relevance factors.** Ranking (`src/domain/relevance.ts`) is a sum of independent
   `RelevanceTerm`s: deadline pressure and the user's urgency today. New factors (an

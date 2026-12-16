@@ -732,15 +732,6 @@ kbd {
   transition-duration: 80ms;
 }
 
-.archive-actions .archive-danger {
-  color: white;
-  background: #ff3b30;
-}
-
-.archive-actions .archive-danger:hover {
-  background: #e0352b;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .new-note,
   .new-note-icon,
@@ -767,4 +758,215 @@ kbd {
     transition: none;
     animation: none;
   }
+}
+
+/* Search field and quick filters above the list. The right padding keeps the
+   fixed toolbar clear. */
+.notes-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding-right: 92px;
+}
+
+.notes-search-field {
+  display: inline-flex;
+  flex: 1 1 160px;
+  align-items: center;
+  gap: 6px;
+  min-width: 140px;
+  max-width: 240px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  background: color-mix(in srgb, CanvasText 6%, transparent);
+  transition: background-color 160ms var(--ease-out-ios);
+}
+
+.notes-search-field:focus-within {
+  background: color-mix(in srgb, CanvasText 9%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, Highlight 60%, transparent);
+}
+
+.notes-search-field svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  opacity: 0.55;
+}
+
+.notes-search-field input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  font: inherit;
+  font-size: 13px;
+  color: inherit;
+  background: transparent;
+  border: none;
+  outline: none;
+}
+
+.notes-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.notes-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 10px;
+  font: inherit;
+  font-size: 12px;
+  color: inherit;
+  background: color-mix(in srgb, CanvasText 5%, transparent);
+  border: none;
+  border-radius: 999px;
+  opacity: 0.8;
+  transition:
+    background-color 160ms var(--ease-out-ios),
+    opacity 160ms var(--ease-out-ios),
+    transform 160ms var(--ease-spring);
+}
+
+.notes-filter:hover {
+  opacity: 1;
+  background: color-mix(in srgb, CanvasText 9%, transparent);
+}
+
+.notes-filter:active {
+  transform: scale(0.95);
+  transition-duration: 80ms;
+}
+
+.notes-filter.is-empty {
+  opacity: 0.45;
+}
+
+.notes-filter[aria-pressed="true"] {
+  color: white;
+  background: Highlight;
+  opacity: 1;
+}
+
+@supports (color: AccentColor) {
+  .notes-filter[aria-pressed="true"] {
+    background: AccentColor;
+    color: AccentColorText;
+  }
+}
+
+.notes-filter-count {
+  opacity: 0.6;
+  font-variant-numeric: tabular-nums;
+}
+
+.notes-link {
+  padding: 0;
+  font: inherit;
+  color: LinkText;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.archive-search {
+  display: flex;
+  max-width: none;
+  margin-bottom: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .notes-search-field,
+  .notes-filter {
+    transition: none;
+  }
+}
+
+/* Undo toast: a pill above the new-note field, over the archive too. */
+.undo-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 92px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(440px, calc(100vw - 48px));
+  padding: 6px 6px 6px 14px;
+  font-size: 13px;
+  color: Canvas;
+  background: color-mix(in srgb, CanvasText 86%, transparent);
+  border-radius: 999px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 18%);
+  transform: translateX(-50%);
+  animation: toast-in 240ms var(--ease-out-ios);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+
+.undo-toast-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.undo-toast button {
+  flex: none;
+  height: 24px;
+  padding: 0 12px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: inherit;
+  background: color-mix(in srgb, Canvas 18%, transparent);
+  border: none;
+  border-radius: 999px;
+}
+
+.undo-toast button:hover {
+  background: color-mix(in srgb, Canvas 28%, transparent);
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .undo-toast {
+    animation: none;
+  }
+}
+
+/* A repeating note: a small cycle mark on the row. */
+.note-repeat {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.5;
+}
+
+.note-snoozed {
+  font-style: italic;
+}
+
+.note-chip.is-active {
+  opacity: 1;
+  color: LinkText;
 }

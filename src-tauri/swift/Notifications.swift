@@ -17,6 +17,24 @@ public typealias FlowNotifyTextCallback = @convention(c) (
 ) -> Void
 /// Called with the identifier (the note's id) of a reminder the user clicked.
 public typealias FlowNotifyOpenedCallback = @convention(c) (UnsafePointer<CChar>?) -> Void
+/// Called with the reminder's identifier and the action pressed (e.g. "snooze.1h").
+public typealias FlowNotifyActionCallback = @convention(c) (
+    UnsafePointer<CChar>?, UnsafePointer<CChar>?
+) -> Void
+
+/// Reminder banners carry snooze buttons; the digest uses no category.
+private let reminderCategory = "flow.reminder"
+
+private func reminderActions() -> UNNotificationCategory {
+    let actions = [
+        UNNotificationAction(identifier: "snooze.10m", title: "Snooze 10 min", options: []),
+        UNNotificationAction(identifier: "snooze.1h", title: "Snooze 1 hour", options: []),
+        UNNotificationAction(
+            identifier: "snooze.tomorrow", title: "Tomorrow morning", options: []),
+    ]
+    return UNNotificationCategory(
+        identifier: reminderCategory, actions: actions, intentIdentifiers: [], options: [])
+}
 
 /// True when this process is a bundled app, where UNUserNotificationCenter works.
 @_cdecl("flow_notify_supported")
@@ -26,9 +44,11 @@ public func flowNotifySupported() -> Bool {
 
 private final class Delegate: NSObject, UNUserNotificationCenterDelegate {
     let opened: FlowNotifyOpenedCallback
+    let action: FlowNotifyActionCallback
 
-    init(opened: FlowNotifyOpenedCallback) {
+    init(opened: FlowNotifyOpenedCallback, action: FlowNotifyActionCallback) {
         self.opened = opened
+        self.action = action
     }
 
     /// Show the banner even while flow is the frontmost app.
@@ -41,14 +61,22 @@ private final class Delegate: NSObject, UNUserNotificationCenterDelegate {
         completionHandler([.banner, .list, .sound])
     }
 
-    /// A click on the banner opens flow on that note.
+    /// A click on the banner opens flow on that note; a snooze button snoozes it.
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
-            response.notification.request.identifier.withCString { opened($0) }
+        let id = response.notification.request.identifier
+        switch response.actionIdentifier {
+        case UNNotificationDefaultActionIdentifier:
+            id.withCString { opened($0) }
+        case UNNotificationDismissActionIdentifier:
+            break
+        default:
+            id.withCString { idPtr in
+                response.actionIdentifier.withCString { action(idPtr, $0) }
+            }
         }
         completionHandler()
     }
@@ -57,13 +85,18 @@ private final class Delegate: NSObject, UNUserNotificationCenterDelegate {
 /// The center keeps only a weak reference to its delegate.
 nonisolated(unsafe) private var delegate: Delegate?
 
-/// Installs the delegate (banners while in front, clicks). Call once at startup.
+/// Installs the delegate (banners while in front, clicks, snooze buttons) and
+/// the reminder category. Call once at startup.
 @_cdecl("flow_notify_setup")
-public func flowNotifySetup(_ opened: FlowNotifyOpenedCallback) {
+public func flowNotifySetup(
+    _ opened: FlowNotifyOpenedCallback, _ action: FlowNotifyActionCallback
+) {
     guard flowNotifySupported() else { return }
-    let installed = Delegate(opened: opened)
+    let installed = Delegate(opened: opened, action: action)
     delegate = installed
-    UNUserNotificationCenter.current().delegate = installed
+    let center = UNUserNotificationCenter.current()
+    center.delegate = installed
+    center.setNotificationCategories([reminderActions()])
 }
 
 private final class ContextBox: @unchecked Sendable {
@@ -120,12 +153,14 @@ public func flowNotifyStatus(
 }
 
 /// Shows a notification now. `id` replaces any earlier one with the same id.
-/// `callback` gets null on success or the error's description.
+/// `kind` "reminder" adds the snooze buttons. `callback` gets null on success
+/// or the error's description.
 @_cdecl("flow_notify_show")
 public func flowNotifyShow(
     _ id: UnsafePointer<CChar>,
     _ title: UnsafePointer<CChar>,
     _ body: UnsafePointer<CChar>,
+    _ kind: UnsafePointer<CChar>,
     _ context: UnsafeMutableRawPointer?,
     _ callback: FlowNotifyTextCallback
 ) {
@@ -134,6 +169,9 @@ public func flowNotifyShow(
     content.title = String(cString: title)
     content.body = String(cString: body)
     content.sound = .default
+    if String(cString: kind) == "reminder" {
+        content.categoryIdentifier = reminderCategory
+    }
     let request = UNNotificationRequest(
         identifier: String(cString: id), content: content, trigger: nil)
     UNUserNotificationCenter.current().add(request) { error in

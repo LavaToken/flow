@@ -1,4 +1,5 @@
 mod apple_llm;
+mod backup;
 mod capture;
 mod db;
 #[cfg(desktop)]
@@ -69,6 +70,11 @@ pub fn run() {
             apple_llm::apple_llm_respond,
             apple_llm::open_apple_intelligence_settings,
             capture::hide_capture,
+            backup::write_backup,
+            backup::backup_info,
+            backup::save_export,
+            backup::reveal_path,
+            backup::open_backups,
             mini::crop_out_main,
             mini::expand_mini,
             llm_env::llm_env,

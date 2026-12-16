@@ -10,6 +10,7 @@ const PARSED: ParsedNote = {
   domain: "personal",
   due: "2026-12-11T20:00:00.000Z",
   due_confidence: "exact",
+  recurrence: null,
 };
 const ok: ParseResult = { ok: true, note: PARSED };
 const providerError: ParseResult = {

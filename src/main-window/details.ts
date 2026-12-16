@@ -1,5 +1,5 @@
 import type { DueEdit, NoteDetails } from "../db/notes";
-import type { Domain, Note, Urgency } from "../domain/note";
+import type { Domain, Note, Recurrence, Urgency } from "../domain/note";
 import { DEFAULT_DUE_HOUR, zonedTimeToUtc, zonedWallClock } from "../domain/time";
 import { noteLabel } from "./groups";
 
@@ -14,6 +14,8 @@ export interface DetailsDraft {
   domain: Domain | "";
   /** null when the user hasn't set one. */
   urgency: Urgency | null;
+  /** "" for a one-off note. */
+  recurrence: Recurrence | "";
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -27,7 +29,14 @@ export function draftFromNote(note: Note, tz: string): DetailsDraft {
     date = `${wall.year}-${pad(wall.month)}-${pad(wall.day)}`;
     if (note.due_confidence === "exact") time = `${pad(wall.hour)}:${pad(wall.minute)}`;
   }
-  return { title: noteLabel(note), date, time, domain: note.domain ?? "", urgency: note.urgency };
+  return {
+    title: noteLabel(note),
+    date,
+    time,
+    domain: note.domain ?? "",
+    urgency: note.urgency,
+    recurrence: note.recurrence ?? "",
+  };
 }
 
 /**
@@ -65,6 +74,8 @@ export function detailsToSave(note: Note, draft: DetailsDraft, tz: string): Note
   }
   if (draft.domain !== start.domain) details.domain = draft.domain === "" ? null : draft.domain;
   if (draft.urgency !== start.urgency) details.urgency = draft.urgency;
+  if (draft.recurrence !== start.recurrence)
+    details.recurrence = draft.recurrence === "" ? null : draft.recurrence;
   if (draft.date !== start.date || draft.time !== start.time) {
     const due = dueFromDraft(draft.date, draft.time, tz);
     if (due === undefined) throw new RangeError("That date or time isn't valid.");
@@ -80,6 +91,7 @@ export function isDirty(note: Note, draft: DetailsDraft, tz: string): boolean {
     draft.title.trim() !== start.title ||
     draft.domain !== start.domain ||
     draft.urgency !== start.urgency ||
+    draft.recurrence !== start.recurrence ||
     draft.date !== start.date ||
     draft.time !== start.time
   );
@@ -88,12 +100,56 @@ export function isDirty(note: Note, draft: DetailsDraft, tz: string): boolean {
 /** `note` with `details` applied, as the repository would store it (for optimistic updates). */
 export function applyDetails(note: Note, details: NoteDetails): Note {
   const next: Note = { ...note };
-  if (details.title !== undefined) next.title = details.title.trim();
+  if (details.title !== undefined) next.title = details.title?.trim() ?? null;
   if (details.domain !== undefined) next.domain = details.domain;
   if (details.urgency !== undefined) next.urgency = details.urgency;
+  if (details.recurrence !== undefined) next.recurrence = details.recurrence;
   if (details.due !== undefined) {
     next.due = details.due?.due ?? null;
     next.due_confidence = details.due?.due_confidence ?? "none";
+    if (details.snoozed_until === undefined) next.snoozed_until = null;
   }
+  if (details.snoozed_until !== undefined) next.snoozed_until = details.snoozed_until;
   return next;
+}
+
+/** The details that put `note` back the way it was before `details` were saved (for undo). */
+export function inverseDetails(note: Note, details: NoteDetails): NoteDetails {
+  const back: NoteDetails = {};
+  if (details.title !== undefined) back.title = note.title;
+  if (details.domain !== undefined) back.domain = note.domain;
+  if (details.urgency !== undefined) back.urgency = note.urgency;
+  if (details.recurrence !== undefined) back.recurrence = note.recurrence;
+  if (details.due !== undefined) {
+    back.due =
+      note.due === null || note.due_confidence === "none"
+        ? null
+        : { due: note.due, due_confidence: note.due_confidence };
+  }
+  if (details.due !== undefined || details.snoozed_until !== undefined) {
+    back.snoozed_until = note.snoozed_until;
+  }
+  return back;
+}
+
+/** A short past-tense description of an edit, for the undo toast. */
+export function describeDetails(details: NoteDetails): string {
+  const keys = Object.keys(details).filter((k) => k !== "snoozed_until" || !("due" in details));
+  if (keys.length !== 1) return "Edited";
+  switch (keys[0]) {
+    case "title":
+      return "Renamed";
+    case "domain":
+      return "Moved";
+    case "urgency":
+      return "Changed urgency of";
+    case "due":
+      return "Changed date of";
+    case "recurrence":
+      return "Changed repeat of";
+    case "snoozed_until":
+      return details.snoozed_until === null ? "Woke" : "Snoozed";
+    default:
+      return "Edited";
+  }
 }

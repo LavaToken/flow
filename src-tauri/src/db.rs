@@ -28,6 +28,18 @@ pub fn migrations() -> Vec<Migration> {
             sql: include_str!("../migrations/0003_add_urgency.sql"),
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 4,
+            description: "add_recurrence",
+            sql: include_str!("../migrations/0004_add_recurrence.sql"),
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 5,
+            description: "add_snoozed_until",
+            sql: include_str!("../migrations/0005_add_snoozed_until.sql"),
+            kind: MigrationKind::Up,
+        },
     ]
 }
 

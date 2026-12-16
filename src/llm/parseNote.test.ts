@@ -38,11 +38,28 @@ describe("parseNote", () => {
         domain: "school",
         due: "2026-12-11T17:00:00.000Z",
         due_confidence: "fuzzy",
+        recurrence: null,
       },
     });
     expect(calls).toHaveLength(1);
     expect(calls[0]?.schema).toEqual(LLM_OUTPUT_JSON_SCHEMA);
     expect(calls[0]?.messages.at(-1)).toEqual({ role: "user", content: notePrompt(NOTE) });
+  });
+
+  it("finds a repeat rule in the text and takes its phrase out of the title", async () => {
+    const { provider } = scripted(
+      JSON.stringify({ title: "Take out trash every Monday", domain: "personal" }),
+    );
+    const result = await createParseNote(provider)("take out trash every monday", NOW, TZ);
+    expect(result).toMatchObject({
+      ok: true,
+      note: {
+        title: "Take out trash",
+        recurrence: "weekly",
+        due: "2026-12-14T17:00:00.000Z",
+        due_confidence: "fuzzy",
+      },
+    });
   });
 
   it("ignores any date the model tries to add", async () => {

@@ -15,6 +15,9 @@ import {
   type SettingsForm,
 } from "./form";
 import { acceleratorFromKeyPress, DEFAULT_HOTKEY, formatHotkey } from "./hotkey";
+import { digestSettings, type DigestSettings as Digest } from "../notifications/digest";
+import { DataSettings, type DataSettingsProps } from "./DataSettings";
+import { DigestSettings } from "./DigestSettings";
 import { NotificationSettings, type NotificationSettingsProps } from "./NotificationSettings";
 import { Select, type SelectOption } from "./Select";
 import "./settings.css";
@@ -51,6 +54,8 @@ export interface SettingsViewProps {
   openAppleSettings?: () => Promise<void>;
   /** Reminder notifications: status, permission and a test. No section without it. */
   notifications?: NotificationSettingsProps;
+  /** Export, backups and import. No section without it. */
+  data?: DataSettingsProps;
 }
 
 const PROVIDER_OPTIONS: readonly SelectOption<ProviderName>[] = [
@@ -299,6 +304,20 @@ export function SettingsView(props: SettingsViewProps) {
     await reload();
   }
 
+  /** Saves the digest at once, keeping everything else in settings.json. */
+  async function saveDigest(digest: Digest) {
+    setStatus(null);
+    setError(null);
+    const next = { ...settings, digest };
+    try {
+      await props.saveSettings(serializeSettings(next));
+      setSettings(next);
+      props.notifyChanged();
+    } catch (err) {
+      setError(`Couldn't save the digest: ${message(err)}`);
+    }
+  }
+
   async function toggleLaunchAtLogin(enabled: boolean) {
     setStatus(null);
     setError(null);
@@ -472,6 +491,14 @@ export function SettingsView(props: SettingsViewProps) {
         </section>
 
         {props.notifications && <NotificationSettings {...props.notifications} />}
+
+        <DigestSettings
+          value={digestSettings(settings)}
+          disabled={fileError !== null}
+          onChange={(digest) => void saveDigest(digest)}
+        />
+
+        {props.data && <DataSettings {...props.data} />}
 
         <section className="settings-group" aria-labelledby="settings-startup">
           <h2 id="settings-startup">Startup</h2>

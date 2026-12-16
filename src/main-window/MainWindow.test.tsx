@@ -24,6 +24,8 @@ function note(id: string, overrides: Partial<Note> = {}): Note {
     created_at: "2026-12-10T00:00:00.000Z",
     done_at: null,
     urgency: null,
+    recurrence: null,
+    snoozed_until: null,
     ...overrides,
   };
 }
@@ -209,10 +211,8 @@ describe("MainWindow", () => {
     expect(selected()).toBeUndefined();
     expect(editor()).not.toBeInTheDocument();
 
-    // Tab to it (past the Archive button) and press Space: it toggles once.
-    (document.activeElement as HTMLElement | null)?.blur();
-    await user.tab();
-    await user.tab();
+    // Focus it and press Space: it toggles once.
+    act(() => screen.getByRole("checkbox", { name: "Reopen" }).focus());
     expect(screen.getByRole("checkbox", { name: "Reopen" })).toHaveFocus();
     await user.keyboard(" ");
     expect(setStatus).toHaveBeenCalledTimes(2);
@@ -380,6 +380,47 @@ describe("MainWindow", () => {
     await waitFor(() => expect(selected()).toBe(row("Title b")));
   });
 
+  it("shows today's notes when the daily digest is clicked", async () => {
+    let open: (id: string) => void = () => {};
+    const today = new Date(Date.now() + 60_000).toISOString();
+    setup([note("a", { title: "Due now", due: today, due_confidence: "exact" }), note("b")], {
+      onOpenNoteRequested: (cb) => {
+        open = cb;
+        return () => {};
+      },
+    });
+    await screen.findByText("Title b");
+    act(() => open("flow-digest"));
+    await waitFor(() => expect(screen.queryByText("Title b")).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: /Today/ })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("sets a repeat from the details and marks the row", async () => {
+    const user = userEvent.setup();
+    const { setDetails } = setup([note("a")]);
+    await user.click(await screen.findByText("Title a"));
+    await user.selectOptions(screen.getByLabelText("Repeat"), "Every week");
+    expect(setDetails).toHaveBeenCalledWith("a", { recurrence: "weekly" });
+    expect(await screen.findByRole("img", { name: "Repeats: every week" })).toBeInTheDocument();
+  });
+
+  it("snoozes from the details, shows until when, and wakes", async () => {
+    const user = userEvent.setup();
+    const { setDetails } = setup([note("a")]);
+    await user.click(await screen.findByText("Title a"));
+    const before = Date.now();
+    await user.selectOptions(screen.getByLabelText("Snooze"), "1 hour");
+    const [, details] = setDetails.mock.lastCall ?? [];
+    const until = Date.parse(details?.snoozed_until ?? "");
+    expect(until - before).toBeGreaterThanOrEqual(3_600_000 - 1000);
+    expect(until - before).toBeLessThan(3_600_000 + 5000);
+    expect(await screen.findByText(/^Snoozed · /)).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText("Snooze"), "Wake now");
+    expect(setDetails).toHaveBeenLastCalledWith("a", { snoozed_until: null });
+    await waitFor(() => expect(screen.queryByText(/^Snoozed · /)).not.toBeInTheDocument());
+  });
+
   it("has no crop-out button without cropOut", async () => {
     setup([note("a")]);
     await screen.findByText("Title a");
@@ -394,7 +435,7 @@ describe("MainWindow", () => {
 
     replace([note("a", { domain: "personal", title: "Call mom" })]);
     expect(await screen.findByText("Call mom")).toBeInTheDocument();
-    expect(screen.queryByText("Unsorted")).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /Unsorted/ })).not.toBeInTheDocument();
 
     unmount();
     expect(unsubscribe).toHaveBeenCalled();
@@ -464,6 +505,60 @@ describe("MainWindow", () => {
   it("points to settings when no hotkey is registered", async () => {
     setup([], { hotkey: null });
     expect(await screen.findByText(/Pick a capture shortcut in Settings/)).toBeInTheDocument();
+  });
+
+  describe("search and quick filters", () => {
+    it("filters by the search words, clears with Escape and offers Show all", async () => {
+      const user = userEvent.setup();
+      setup([
+        note("a", { title: "Lab report" }),
+        note("b", { title: "Call mom", raw_text: "call mom sunday" }),
+      ]);
+      await screen.findByText("Lab report");
+      const field = screen.getByRole("searchbox", { name: "Search notes" });
+
+      await user.type(field, "sunday");
+      expect(screen.queryByText("Lab report")).not.toBeInTheDocument();
+      expect(screen.getByText("Call mom")).toBeInTheDocument();
+
+      await user.keyboard("{Escape}");
+      expect(field).toHaveValue("");
+      expect(screen.getByText("Lab report")).toBeInTheDocument();
+
+      await user.type(field, "zebra");
+      expect(screen.getByText(/No notes match/)).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Show all" }));
+      expect(field).toHaveValue("");
+      expect(screen.getByText("Call mom")).toBeInTheDocument();
+    });
+
+    it("focuses the search with Cmd+F and moves into the list with Enter", async () => {
+      const user = userEvent.setup();
+      setup([note("a", { title: "Lab report" }), note("b", { title: "Call mom" })]);
+      await screen.findByText("Lab report");
+      await user.keyboard("{Meta>}f{/Meta}");
+      const field = screen.getByRole("searchbox", { name: "Search notes" });
+      expect(field).toHaveFocus();
+      await user.type(field, "mom{Enter}");
+      expect(selected()).toHaveTextContent("Call mom");
+    });
+
+    it("toggles a quick filter, which hides the selected note it leaves out", async () => {
+      const user = userEvent.setup();
+      setup([note("a", { title: "Urgent", urgency: 3 }), note("b", { title: "Calm" })]);
+      await user.click(await screen.findByText("Calm"));
+      expect(editor()).toBeInTheDocument();
+
+      const chip = screen.getByRole("button", { name: /High urgency/ });
+      await user.click(chip);
+      expect(chip).toHaveAttribute("aria-pressed", "true");
+      expect(screen.queryByText("Calm")).not.toBeInTheDocument();
+      expect(editor()).not.toBeInTheDocument();
+
+      await user.click(chip);
+      expect(chip).toHaveAttribute("aria-pressed", "false");
+      expect(screen.getByText("Calm")).toBeInTheDocument();
+    });
   });
 
   describe("archive", () => {
@@ -538,8 +633,9 @@ describe("MainWindow", () => {
       expect(await screen.findByText("Done one", { selector: ".note-text" })).toBeInTheDocument();
     });
 
-    it("asks before deleting an archived note for good", async () => {
-      const user = userEvent.setup();
+    it("deletes an archived note after the undo window, unless undone", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime.bind(vi) });
       const { deleteNote } = setup([
         note("b", { title: "Done one", status: "done", done_at: new Date().toISOString() }),
       ]);
@@ -547,14 +643,86 @@ describe("MainWindow", () => {
       await user.click(screen.getByRole("button", { name: "Archive" }));
 
       await user.click(screen.getByRole("button", { name: "Delete Done one" }));
-      expect(deleteNote).not.toHaveBeenCalled();
-      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(await screen.findByText("Nothing archived.")).toBeInTheDocument();
+      expect(screen.getByRole("status")).toHaveTextContent("Deleted “Done one”");
+      await user.click(screen.getByRole("button", { name: "Undo" }));
+      expect(screen.getByText("Done one")).toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(6000));
       expect(deleteNote).not.toHaveBeenCalled();
 
       await user.click(screen.getByRole("button", { name: "Delete Done one" }));
-      await user.click(screen.getByRole("button", { name: "Delete forever" }));
+      await act(() => vi.advanceTimersByTimeAsync(6000));
       expect(deleteNote).toHaveBeenCalledWith("b");
-      expect(await screen.findByText("Nothing archived.")).toBeInTheDocument();
+      expect(screen.getByText("Nothing archived.")).toBeInTheDocument();
+    });
+
+    it("searches the archive", async () => {
+      const user = userEvent.setup();
+      setup([
+        note("a", { title: "Lab report", status: "done", done_at: new Date().toISOString() }),
+        note("b", { title: "Call mom", status: "done", done_at: new Date().toISOString() }),
+      ]);
+      await screen.findByText(/All done/);
+      await user.click(screen.getByRole("button", { name: "Archive" }));
+      await user.keyboard("{Meta>}f{/Meta}");
+      const field = screen.getByRole("searchbox", { name: "Search the archive" });
+      expect(field).toHaveFocus();
+      await user.type(field, "mom");
+      const archive = screen.getByRole("dialog", { name: "Archive" });
+      expect(within(archive).queryByText("Lab report")).not.toBeInTheDocument();
+      expect(within(archive).getByText("Call mom")).toBeInTheDocument();
+    });
+  });
+
+  describe("undo", () => {
+    it("takes back a tick from the toast", async () => {
+      const user = userEvent.setup();
+      const { setStatus } = setup([note("a", { title: "First" })]);
+      await user.click(await screen.findByRole("checkbox", { name: "Mark done" }));
+      expect(await screen.findByRole("status")).toHaveTextContent("Done: “First”");
+      await user.click(screen.getByRole("button", { name: "Undo" }));
+      expect(setStatus).toHaveBeenLastCalledWith("a", "open");
+      expect(await screen.findByRole("checkbox", { name: "Mark done" })).toBeInTheDocument();
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    });
+
+    it("takes back ticking a repeating note through undoRepeat", async () => {
+      const user = userEvent.setup();
+      const undoRepeat = vi.fn(async () => {});
+      const { setStatus } = setup([note("a", { title: "Gym", recurrence: "daily" })], {
+        undoRepeat,
+      });
+      setStatus.mockResolvedValueOnce("next" as never);
+      await user.click(await screen.findByRole("checkbox", { name: "Mark done" }));
+      await screen.findByRole("status");
+      (document.activeElement as HTMLElement | null)?.blur();
+      await user.keyboard("{Meta>}z{/Meta}");
+      expect(undoRepeat).toHaveBeenCalledWith("a", "next");
+    });
+
+    it("takes back a detail edit with Cmd+Z", async () => {
+      const user = userEvent.setup();
+      const { setDetails } = setup([note("a", { urgency: 2 })]);
+      await user.click(await screen.findByText("Title a"));
+      await user.selectOptions(screen.getByLabelText("Urgency"), "High");
+      expect(await screen.findByRole("status")).toHaveTextContent("Changed urgency of “Title a”");
+      (document.activeElement as HTMLElement | null)?.blur();
+      await user.keyboard("{Meta>}z{/Meta}");
+      expect(setDetails).toHaveBeenLastCalledWith("a", { urgency: 2 });
+      await waitFor(() => expect(screen.getByLabelText("Urgency")).toHaveValue("2"));
+    });
+
+    it("archives a restored note again, keeping when it was done", async () => {
+      const user = userEvent.setup();
+      const doneAt = "2026-12-12T10:00:00.000Z";
+      const { setStatus } = setup([
+        note("b", { title: "Done one", status: "done", done_at: doneAt }),
+      ]);
+      await screen.findByText(/All done/);
+      await user.click(screen.getByRole("button", { name: "Archive" }));
+      await user.click(screen.getByRole("button", { name: "Restore Done one" }));
+      await user.click(await screen.findByRole("button", { name: "Undo" }));
+      expect(setStatus).toHaveBeenLastCalledWith("b", "done", doneAt);
     });
   });
 

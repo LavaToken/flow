@@ -18,3 +18,12 @@ export const MINI_SHOWN_EVENT = "mini://shown";
 
 /** Sent (by Rust) to the main window with a note id when the user clicks its reminder. */
 export const OPEN_NOTE_EVENT = "notes://open";
+
+/**
+ * Sent (by Rust) to the capture window when a snooze button on a reminder banner
+ * is pressed, with `{ id, option }` (option: see src/domain/snooze.ts).
+ */
+export const SNOOZE_EVENT = "notes://snooze";
+
+/** Sent (by Rust) to the capture window with a notification's id after it fires. */
+export const NOTIFICATION_FIRED_EVENT = "notifications://fired";

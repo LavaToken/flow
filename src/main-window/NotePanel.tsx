@@ -1,5 +1,15 @@
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
-import { DOMAINS, URGENCIES, URGENCY_LABELS, type Domain, type Urgency } from "../domain/note";
+import {
+  DOMAINS,
+  RECURRENCE_LABELS,
+  RECURRENCES,
+  URGENCIES,
+  URGENCY_LABELS,
+  type Domain,
+  type Recurrence,
+  type Urgency,
+} from "../domain/note";
+import { isSnoozeOption, SNOOZE_OPTIONS, type SnoozeOption } from "../domain/snooze";
 import type { DetailsDraft } from "./details";
 
 const DOMAIN_LABELS: Record<Domain, string> = {
@@ -18,15 +28,28 @@ export interface NotePanelProps {
   /** Writes the current draft. */
   onSave: () => void;
   onRevert: () => void;
+  /** "3:40 PM" while the note is snoozed, else null. */
+  snoozedLabel?: string | null;
+  /** Snoozes the note, or wakes it (null). Without it there is no snooze control. */
+  onSnooze?: (option: SnoozeOption | null) => void;
 }
 
 /**
- * The details that open under the selected note: due date, time, domain and
- * urgency, as quiet inline controls. A domain or urgency pick or clearing the date saves at once; a
- * date or time saves when its field loses focus or on Enter. Escape reverts.
- * The title is edited on the row itself.
+ * The details that open under the selected note: due date, time, domain,
+ * urgency, repeat and snooze, as quiet inline controls. A pick from a menu or
+ * clearing the date saves at once; a date or time saves when its field loses
+ * focus or on Enter. Escape reverts. The title is edited on the row itself.
  */
-export function NotePanel({ noteId, draft, leaving, onChange, onSave, onRevert }: NotePanelProps) {
+export function NotePanel({
+  noteId,
+  draft,
+  leaving,
+  onChange,
+  onSave,
+  onRevert,
+  snoozedLabel = null,
+  onSnooze,
+}: NotePanelProps) {
   function onKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
     if (event.nativeEvent.isComposing) return;
     if (event.key === "Enter" && !(event.target instanceof HTMLButtonElement)) {
@@ -142,6 +165,56 @@ export function NotePanel({ noteId, draft, leaving, onChange, onSave, onRevert }
             ))}
           </select>
         </span>
+        <span className="note-chip">
+          <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <path d="M3 7.5a5 5 0 0 1 8.6-3.4L13 5.5M13 2.5v3h-3M13 8.5a5 5 0 0 1-8.6 3.4L3 10.5M3 13.5v-3h3" />
+          </svg>
+          <select
+            id={id("repeat")}
+            aria-label="Repeat"
+            value={draft.recurrence}
+            onChange={(e) => {
+              const value = e.target.value;
+              const recurrence = RECURRENCES.find((r) => r === value) ?? "";
+              onChange({ ...draft, recurrence });
+              onSave();
+            }}
+          >
+            <option value="">Doesn&apos;t repeat</option>
+            {RECURRENCES.map((r: Recurrence) => (
+              <option key={r} value={r}>
+                {RECURRENCE_LABELS[r]}
+              </option>
+            ))}
+          </select>
+        </span>
+        {onSnooze && (
+          <span className={`note-chip${snoozedLabel ? " is-active" : ""}`}>
+            <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+              <path d="M8 3.5a4.5 4.5 0 1 0 4.5 4.5M9.5 2.5h3l-3 3.5h3" />
+            </svg>
+            <select
+              id={id("snooze")}
+              aria-label="Snooze"
+              value=""
+              onChange={(e) => {
+                const value = e.target.value;
+                if (value === "wake") onSnooze(null);
+                else if (isSnoozeOption(value)) onSnooze(value);
+              }}
+            >
+              <option value="" disabled>
+                {snoozedLabel ? `Snoozed until ${snoozedLabel}` : "Snooze"}
+              </option>
+              {SNOOZE_OPTIONS.map((o) => (
+                <option key={o.key} value={o.key}>
+                  {o.label}
+                </option>
+              ))}
+              {snoozedLabel && <option value="wake">Wake now</option>}
+            </select>
+          </span>
+        )}
       </div>
     </div>
   );
