@@ -82,7 +82,18 @@ async function saveNote(text: string) {
   return note;
 }
 
-const loadNotes = () => notes.list();
+/** Clears notes archived more than 30 days ago, then lists the rest. */
+async function loadNotes() {
+  try {
+    await notes.purgeArchived();
+  } catch (err) {
+    console.warn("flow: could not clear old archived notes", err);
+  }
+  return notes.list();
+}
+async function deleteNote(id: string) {
+  await notes.deleteArchived(id);
+}
 async function setNoteStatus(id: string, status: NoteStatus) {
   await notes.setStatus(id, status);
   void syncReminders();
@@ -102,6 +113,7 @@ root.render(
       <MainApp
         loadNotes={loadNotes}
         setStatus={setNoteStatus}
+        deleteNote={deleteNote}
         setDetails={setNoteDetails}
         onNotesChanged={onNotesChanged}
       />

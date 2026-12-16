@@ -54,6 +54,16 @@ describe("parseNote", () => {
     expect(result).toMatchObject({ ok: true, note: { due: null, due_confidence: "none" } });
   });
 
+  it("takes the note's date back out of a title that kept it", async () => {
+    const reply = JSON.stringify({
+      title: "Call Scott Nichols tomorrow at 3:30",
+      domain: "career",
+    });
+    const { provider } = scripted(reply);
+    const result = await createParseNote(provider)("call scott nichols tomorrow 3:30", NOW, TZ);
+    expect(result.ok && result.note.title).toBe("Call Scott Nichols");
+  });
+
   it("accepts JSON wrapped in a code fence", async () => {
     const { provider } = scripted("```json\n" + good + "\n```");
     expect((await createParseNote(provider)(NOTE, NOW, TZ)).ok).toBe(true);

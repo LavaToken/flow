@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { NoteDetails } from "../db/notes";
 import type { Note, NoteStatus } from "../domain/note";
 import { applyDetails } from "./details";
@@ -22,6 +22,7 @@ function note(id: string, overrides: Partial<Note> = {}): Note {
     status: "open",
     enrichment_status: "done",
     created_at: "2026-12-10T00:00:00.000Z",
+    done_at: null,
     ...overrides,
   };
 }
@@ -31,7 +32,14 @@ function setup(initial: Note[], props: Partial<MainWindowProps> = {}) {
   let changed: () => void = () => {};
   const loadNotes = vi.fn(async () => notes);
   const setStatus = vi.fn(async (id: string, status: NoteStatus) => {
-    notes = notes.map((n) => (n.id === id ? { ...n, status } : n));
+    notes = notes.map((n) =>
+      n.id === id
+        ? { ...n, status, done_at: status === "done" ? new Date().toISOString() : null }
+        : n,
+    );
+  });
+  const deleteNote = vi.fn(async (id: string) => {
+    notes = notes.filter((n) => n.id !== id);
   });
   const setDetails = vi.fn(async (id: string, details: NoteDetails) => {
     notes = notes.map((n) => (n.id === id ? applyDetails(n, details) : n));
@@ -45,6 +53,7 @@ function setup(initial: Note[], props: Partial<MainWindowProps> = {}) {
     <MainWindow
       loadNotes={loadNotes}
       setStatus={setStatus}
+      deleteNote={deleteNote}
       setDetails={setDetails}
       onNotesChanged={onNotesChanged}
       timeZone="America/Los_Angeles"
@@ -55,6 +64,7 @@ function setup(initial: Note[], props: Partial<MainWindowProps> = {}) {
     ...view,
     loadNotes,
     setStatus,
+    deleteNote,
     setDetails,
     unsubscribe,
     current: () => notes,
@@ -198,8 +208,9 @@ describe("MainWindow", () => {
     expect(selected()).toBeUndefined();
     expect(editor()).not.toBeInTheDocument();
 
-    // Tab to it and press Space: it toggles once.
+    // Tab to it (past the Archive button) and press Space: it toggles once.
     (document.activeElement as HTMLElement | null)?.blur();
+    await user.tab();
     await user.tab();
     expect(screen.getByRole("checkbox", { name: "Reopen" })).toHaveFocus();
     await user.keyboard(" ");
@@ -398,5 +409,97 @@ describe("MainWindow", () => {
   it("points to settings when no hotkey is registered", async () => {
     setup([], { hotkey: null });
     expect(await screen.findByText(/Pick a capture shortcut in Settings/)).toBeInTheDocument();
+  });
+
+  describe("archive", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("keeps a ticked note for 5 seconds, then moves it to the archive", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime.bind(vi) });
+      setup([note("a", { title: "First" }), note("b", { title: "Second" })]);
+      await screen.findByText("First");
+      const box = within(row("First") ?? document.body).getByRole("checkbox", {
+        name: "Mark done",
+      });
+      await user.click(box);
+
+      await act(() => vi.advanceTimersByTimeAsync(4000));
+      expect(screen.getByText("First")).toBeInTheDocument();
+
+      await act(() => vi.advanceTimersByTimeAsync(1500));
+      expect(screen.queryByText("First")).not.toBeInTheDocument();
+      expect(screen.getByText("Second")).toBeInTheDocument();
+    });
+
+    it("unticking within the 5 seconds keeps the note in the list", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime.bind(vi) });
+      const { setStatus } = setup([note("a", { title: "First" })]);
+      await user.click(await screen.findByRole("checkbox", { name: "Mark done" }));
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+      await user.click(screen.getByRole("checkbox", { name: "Reopen" }));
+      await act(() => vi.advanceTimersByTimeAsync(6000));
+
+      expect(setStatus).toHaveBeenLastCalledWith("a", "open");
+      expect(screen.getByRole("checkbox", { name: "Mark done" })).toBeInTheDocument();
+    });
+
+    it("hides done notes from the list and shows them in the archive", async () => {
+      const user = userEvent.setup();
+      setup([
+        note("a", { title: "Open one" }),
+        note("b", { title: "Done one", status: "done", done_at: new Date().toISOString() }),
+      ]);
+      await screen.findByText("Open one");
+      expect(screen.queryByText("Done one")).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Archive" }));
+      const archive = screen.getByRole("dialog", { name: "Archive" });
+      expect(within(archive).getByText("Done one")).toBeInTheDocument();
+      expect(within(archive).getByText("Deleted in 30 days")).toBeInTheDocument();
+      expect(within(archive).queryByText("Open one")).not.toBeInTheDocument();
+
+      await user.keyboard("{Escape}");
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog", { name: "Archive" })).not.toBeInTheDocument(),
+      );
+    });
+
+    it("restores an archived note to the list", async () => {
+      const user = userEvent.setup();
+      const { setStatus } = setup([
+        note("b", { title: "Done one", status: "done", done_at: new Date().toISOString() }),
+      ]);
+      expect(await screen.findByText(/All done/)).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Archive" }));
+      await user.click(screen.getByRole("button", { name: "Restore Done one" }));
+
+      expect(setStatus).toHaveBeenCalledWith("b", "open");
+      expect(await screen.findByText("Nothing archived.")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Done" }));
+      expect(await screen.findByText("Done one", { selector: ".note-text" })).toBeInTheDocument();
+    });
+
+    it("asks before deleting an archived note for good", async () => {
+      const user = userEvent.setup();
+      const { deleteNote } = setup([
+        note("b", { title: "Done one", status: "done", done_at: new Date().toISOString() }),
+      ]);
+      await screen.findByText(/All done/);
+      await user.click(screen.getByRole("button", { name: "Archive" }));
+
+      await user.click(screen.getByRole("button", { name: "Delete Done one" }));
+      expect(deleteNote).not.toHaveBeenCalled();
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(deleteNote).not.toHaveBeenCalled();
+
+      await user.click(screen.getByRole("button", { name: "Delete Done one" }));
+      await user.click(screen.getByRole("button", { name: "Delete forever" }));
+      expect(deleteNote).toHaveBeenCalledWith("b");
+      expect(await screen.findByText("Nothing archived.")).toBeInTheDocument();
+    });
   });
 });

@@ -8,7 +8,7 @@ describe("prompt", () => {
       {
         role: "user",
         content:
-          'Note: "gym tomorrow at 6"\nThe title must start with a verb and leave out every date and time.',
+          'Note: "gym tomorrow at 6"\nThe title must start with a verb, keep the whole task and leave out every date and time.',
       },
     ]);
   });

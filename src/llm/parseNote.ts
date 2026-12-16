@@ -3,6 +3,7 @@ import { assertValidTimeZone, extractDue } from "./dates";
 import { buildMessages, buildRetryMessages } from "./prompt";
 import type { LlmProvider } from "./provider";
 import { LLM_OUTPUT_JSON_SCHEMA, LlmOutputSchema, type LlmOutput } from "./schema";
+import { stripDateFromTitle } from "./title";
 
 /** One initial attempt plus one retry on invalid output. */
 export const MAX_ATTEMPTS = 2;
@@ -69,7 +70,7 @@ export function createParseNote(provider: LlmProvider): ParseNote {
         return {
           ok: true,
           note: {
-            title: result.value.title,
+            title: stripDateFromTitle(result.value.title, due.matched_text),
             domain: result.value.domain,
             due: due.due,
             due_confidence: due.due_confidence,

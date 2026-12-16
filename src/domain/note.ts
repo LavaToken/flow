@@ -22,4 +22,9 @@ export interface Note {
   enrichment_status: EnrichmentStatus;
   /** ISO 8601 timestamp (UTC). */
   created_at: string;
+  /** When the note was marked done (ISO 8601, UTC); null while open. Done notes are archived. */
+  done_at: string | null;
 }
+
+/** Archived (done) notes are deleted this many days after they were marked done. */
+export const ARCHIVE_DAYS = 30;

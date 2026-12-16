@@ -7,6 +7,8 @@ Reply with only a JSON object: {"title": string, "domain": "school" | "career" |
 
 title: the task as a short phrase that starts with a verb, at most ${TITLE_MAX_LENGTH} characters, in the
 note's language. Keep every person, place, course and thing the note names, with full names as written.
+Keep what the task is about: the question to ask, the thing to check, the message to pass on. Never
+cut a note down to just a verb and a name; if the note is already short, keep it nearly word for word.
 Leave out all dates, days and times, including words like "today", "tomorrow", "tonight", "by friday",
 "at 6" or "due fri" (another system handles those). If the note has no verb, add a fitting one.
 Examples:
@@ -18,7 +20,7 @@ Examples:
 domain:
 - school: classes, coursework, exams, professors, TAs, university admin
 - career: jobs, internships, recruiting, interviews, resumes, networking, work tasks
-- personal: errands, health, family, friends, home, money, hobbies
+- personal: errands, health, gym and workouts, family, friends, home, money, hobbies
 - other: anything that fits none of the above
 
 meridiem: if the note gives a clock time without am/pm (like "3:30" or "at 7"), pick the one that
@@ -33,7 +35,7 @@ Never do date math and never add fields.`;
  * the same rule in the system prompt: without it they leave times in titles.
  */
 export function notePrompt(text: string): string {
-  return `Note: "${text}"\nThe title must start with a verb and leave out every date and time.`;
+  return `Note: "${text}"\nThe title must start with a verb, keep the whole task and leave out every date and time.`;
 }
 
 export function buildMessages(text: string): ChatMessage[] {

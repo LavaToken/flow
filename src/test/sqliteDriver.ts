@@ -5,12 +5,20 @@ import type { SqlDriver } from "../db/driver";
 
 const MIGRATIONS_DIR = join(import.meta.dirname, "../../src-tauri/migrations");
 
-/** Applies the same SQL files the app ships, in filename order. */
-export function applyMigrations(db: Database.Database): void {
+/**
+ * Applies the same SQL files the app ships, in filename order, skipping those
+ * already applied (tracked in `user_version`, like the app's migration table).
+ * `upTo` stops after that migration number.
+ */
+export function applyMigrations(db: Database.Database, upTo = Infinity): void {
+  const applied = db.pragma("user_version", { simple: true }) as number;
   for (const file of readdirSync(MIGRATIONS_DIR)
     .filter((f) => f.endsWith(".sql"))
     .sort()) {
+    const version = Number.parseInt(file, 10);
+    if (version <= applied || version > upTo) continue;
     db.exec(readFileSync(join(MIGRATIONS_DIR, file), "utf8"));
+    db.pragma(`user_version = ${version}`);
   }
 }
 

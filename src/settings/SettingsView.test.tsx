@@ -198,6 +198,7 @@ describe("SettingsView in the main window", () => {
       <MainWindow
         loadNotes={async () => []}
         setStatus={async () => {}}
+        deleteNote={async () => {}}
         setDetails={async () => {}}
         onNotesChanged={() => () => {}}
         // Mounted fresh on each open, so no onShown subscription.

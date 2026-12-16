@@ -9,12 +9,20 @@ pub const DB_URL: &str = "sqlite:flow.db";
 
 /// Every migration, in order. Never edit a migration that has shipped: add a new one.
 pub fn migrations() -> Vec<Migration> {
-    vec![Migration {
-        version: 1,
-        description: "create_notes",
-        sql: include_str!("../migrations/0001_create_notes.sql"),
-        kind: MigrationKind::Up,
-    }]
+    vec![
+        Migration {
+            version: 1,
+            description: "create_notes",
+            sql: include_str!("../migrations/0001_create_notes.sql"),
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 2,
+            description: "add_done_at",
+            sql: include_str!("../migrations/0002_add_done_at.sql"),
+            kind: MigrationKind::Up,
+        },
+    ]
 }
 
 #[cfg(test)]

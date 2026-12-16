@@ -1,4 +1,4 @@
-import { DOMAINS, type Domain, type Note, type NoteStatus } from "../domain/note";
+import { ARCHIVE_DAYS, DOMAINS, type Domain, type Note, type NoteStatus } from "../domain/note";
 import type { ParsedNote } from "../domain/parser";
 import type { SqlDriver } from "./driver";
 
@@ -48,8 +48,18 @@ export interface NotesRepository {
   completeEnrichment(id: string, parsed: ParsedNote): Promise<void>;
   /** Sets enrichment_status = 'failed' unless the note is already done. Never touches raw_text. */
   failEnrichment(id: string): Promise<void>;
-  /** Marks a note done or reopens it. Touches only `status`. */
-  setStatus(id: string, status: NoteStatus): Promise<void>;
+  /**
+   * Marks a note done (archiving it, `done_at = now`) or reopens it (`done_at = null`).
+   * Touches only `status` and `done_at`; marking a done note done again keeps its `done_at`.
+   */
+  setStatus(id: string, status: NoteStatus, now?: Date): Promise<void>;
+  /** Permanently deletes an archived (done) note. Open notes are never deleted. */
+  deleteArchived(id: string): Promise<void>;
+  /**
+   * Permanently deletes archived notes marked done more than ARCHIVE_DAYS before `now`,
+   * then compacts the database file. Returns how many were deleted.
+   */
+  purgeArchived(now?: Date): Promise<number>;
   /**
    * Sets the title the user typed (trimmed). Never touches raw_text. A later
    * enrichment keeps it. Throws EmptyNoteError for a blank title.
@@ -61,6 +71,19 @@ export interface NotesRepository {
    * a blank title and RangeError for an unknown domain or an invalid due instant.
    */
   setDetails(id: string, details: NoteDetails): Promise<void>;
+}
+
+/**
+ * Shrinks the database file after deletes, so they free disk space. Best effort:
+ * SQLite refuses while another connection is mid-transaction, and the next
+ * delete tries again.
+ */
+async function compact(db: SqlDriver): Promise<void> {
+  try {
+    await db.execute("VACUUM");
+  } catch (err) {
+    console.warn("flow: could not compact the database", err);
+  }
 }
 
 export function createNotesRepository(db: SqlDriver): NotesRepository {
@@ -79,6 +102,7 @@ export function createNotesRepository(db: SqlDriver): NotesRepository {
         status: "open",
         enrichment_status: "pending",
         created_at: (options.now ?? new Date()).toISOString(),
+        done_at: null,
       };
 
       await db.execute(
@@ -167,8 +191,32 @@ export function createNotesRepository(db: SqlDriver): NotesRepository {
       await db.execute(`UPDATE notes SET ${sets.join(", ")} WHERE id = ?`, [...params, id]);
     },
 
-    async setStatus(id, status) {
-      await db.execute("UPDATE notes SET status = ? WHERE id = ?", [status, id]);
+    async setStatus(id, status, now = new Date()) {
+      await db.execute(
+        `UPDATE notes
+         SET done_at = CASE WHEN ? = 'done' THEN COALESCE(CASE WHEN status = 'done' THEN done_at END, ?) END,
+             status = ?
+         WHERE id = ?`,
+        [status, now.toISOString(), status, id],
+      );
+    },
+
+    async deleteArchived(id) {
+      await db.execute("DELETE FROM notes WHERE id = ? AND status = 'done'", [id]);
+      await compact(db);
+    },
+
+    async purgeArchived(now = new Date()) {
+      const cutoff = new Date(now.getTime() - ARCHIVE_DAYS * 24 * 60 * 60 * 1000).toISOString();
+      const old = await db.select<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM notes WHERE status = 'done' AND done_at < ?",
+        [cutoff],
+      );
+      const count = old[0]?.n ?? 0;
+      if (count === 0) return 0;
+      await db.execute("DELETE FROM notes WHERE status = 'done' AND done_at < ?", [cutoff]);
+      await compact(db);
+      return count;
     },
 
     async failEnrichment(id) {

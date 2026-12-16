@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it } from "vitest";
-import type Database from "better-sqlite3";
+import Database from "better-sqlite3";
 import { applyMigrations, createTestDriver } from "../test/sqliteDriver";
 import type { ParsedNote } from "../domain/parser";
 import { createNotesRepository, EmptyNoteError, type NotesRepository } from "./notes";
@@ -31,11 +31,31 @@ describe("migrations", () => {
       "status",
       "enrichment_status",
       "created_at",
+      "done_at",
     ]);
   });
 
-  it("can be re-applied without error", () => {
+  it("skips migrations already applied", () => {
     expect(() => applyMigrations(raw)).not.toThrow();
+  });
+
+  it("starts the 30 days now for notes already done before done_at existed", () => {
+    const old = new Database(":memory:");
+    applyMigrations(old, 1);
+    old
+      .prepare(
+        `INSERT INTO notes (id, raw_text, status, created_at)
+         VALUES ('a', 'x', 'done', '2026-01-01T00:00:00Z'), ('b', 'y', 'open', '2026-01-01T00:00:00Z')`,
+      )
+      .run();
+    const before = Date.now();
+    applyMigrations(old);
+    const rows = old.prepare("SELECT id, done_at FROM notes ORDER BY id").all() as {
+      id: string;
+      done_at: string | null;
+    }[];
+    expect(rows[1]?.done_at).toBeNull();
+    expect(Date.parse(rows[0]?.done_at ?? "")).toBeGreaterThanOrEqual(before - 1000);
   });
 });
 
@@ -57,6 +77,7 @@ describe("notes.create", () => {
       status: "open",
       enrichment_status: "pending",
       created_at: "2026-12-11T17:30:00.000Z",
+      done_at: null,
     });
     expect(await notes.get("n1")).toEqual(note);
   });
@@ -190,8 +211,17 @@ describe("notes.setStatus", () => {
     await notes.completeEnrichment("n1", PARSED);
     const enriched = await notes.get("n1");
 
-    await notes.setStatus("n1", "done");
-    expect(await notes.get("n1")).toEqual({ ...enriched, status: "done" });
+    const at = new Date("2026-12-12T10:00:00.000Z");
+    await notes.setStatus("n1", "done", at);
+    expect(await notes.get("n1")).toEqual({
+      ...enriched,
+      status: "done",
+      done_at: at.toISOString(),
+    });
+
+    // Marking it done again keeps when it was first archived.
+    await notes.setStatus("n1", "done", new Date("2026-12-20T10:00:00.000Z"));
+    expect((await notes.get("n1"))?.done_at).toBe(at.toISOString());
 
     await notes.setStatus("n1", "open");
     expect(await notes.get("n1")).toEqual(enriched);
@@ -340,5 +370,30 @@ describe("schema constraints", () => {
     expect(() =>
       raw.prepare("INSERT INTO notes (id, raw_text, created_at) VALUES ('x', '  ', '2026')").run(),
     ).toThrow(/CHECK constraint/);
+  });
+});
+
+describe("archive", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const NOW = new Date("2026-12-31T12:00:00.000Z");
+
+  it("deletes an archived note, but never an open one", async () => {
+    await notes.create("done one", { id: "d" });
+    await notes.create("open one", { id: "o" });
+    await notes.setStatus("d", "done");
+
+    await notes.deleteArchived("d");
+    await notes.deleteArchived("o");
+    expect((await notes.list()).map((n) => n.id)).toEqual(["o"]);
+  });
+
+  it("purges notes archived more than 30 days ago and keeps the rest", async () => {
+    for (const id of ["old", "recent", "open"]) await notes.create(id, { id });
+    await notes.setStatus("old", "done", new Date(NOW.getTime() - 31 * DAY));
+    await notes.setStatus("recent", "done", new Date(NOW.getTime() - 29 * DAY));
+
+    expect(await notes.purgeArchived(NOW)).toBe(1);
+    expect((await notes.list()).map((n) => n.id).sort()).toEqual(["open", "recent"]);
+    expect(await notes.purgeArchived(NOW)).toBe(0);
   });
 });

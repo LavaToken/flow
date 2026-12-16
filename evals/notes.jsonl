@@ -16,3 +16,6 @@
 {"text":"call scott nichols tomorrow 3:30","domain":"career","due":"2026-12-11T23:30:00.000Z","title":"Call Scott Nichols","now":"2026-12-10T18:00:00Z","tz":"America/Los_Angeles"}
 {"text":"gym tomorrow at 6","domain":"personal","due":"2026-12-11T14:00:00.000Z","title":"Go to the gym","now":"2026-12-10T18:00:00Z","tz":"America/Los_Angeles"}
 {"text":"dinner with alex friday at 7","domain":"personal","due":"2026-12-12T03:00:00.000Z","title":"Dinner with Alex","now":"2026-12-10T18:00:00Z","tz":"America/Los_Angeles"}
+{"text":"ask kristen how much money I owe","domain":"personal","due":null,"title":"Ask Kristen how much money I owe","now":"2026-12-10T18:00:00Z","tz":"America/Los_Angeles"}
+{"text":"check with dad whether the car needs new tires","domain":"personal","due":null,"title":"Check with Dad whether the car needs new tires","now":"2026-12-10T18:00:00Z","tz":"America/Los_Angeles"}
+{"text":"remind sam that the rent went up","domain":"personal","due":null,"title":"Remind Sam that the rent went up","now":"2026-12-10T18:00:00Z","tz":"America/Los_Angeles"}
