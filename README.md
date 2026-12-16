@@ -89,6 +89,9 @@ npm run parse -- "email Prof Lee about extension, due fri"
 `npm run eval` scores the parser on the labelled notes in `evals/notes.jsonl` with the
 same provider settings.
 
+## AI Disclosure
+- Built in coordination with Claude Code
+
 ## License
 
 MIT
