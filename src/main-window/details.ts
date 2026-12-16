@@ -1,5 +1,5 @@
 import type { DueEdit, NoteDetails } from "../db/notes";
-import type { Domain, Note } from "../domain/note";
+import type { Domain, Note, Urgency } from "../domain/note";
 import { DEFAULT_DUE_HOUR, zonedTimeToUtc, zonedWallClock } from "../domain/time";
 import { noteLabel } from "./groups";
 
@@ -12,6 +12,8 @@ export interface DetailsDraft {
   time: string;
   /** "" for Unsorted. */
   domain: Domain | "";
+  /** null when the user hasn't set one. */
+  urgency: Urgency | null;
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -25,7 +27,7 @@ export function draftFromNote(note: Note, tz: string): DetailsDraft {
     date = `${wall.year}-${pad(wall.month)}-${pad(wall.day)}`;
     if (note.due_confidence === "exact") time = `${pad(wall.hour)}:${pad(wall.minute)}`;
   }
-  return { title: noteLabel(note), date, time, domain: note.domain ?? "" };
+  return { title: noteLabel(note), date, time, domain: note.domain ?? "", urgency: note.urgency };
 }
 
 /**
@@ -62,6 +64,7 @@ export function detailsToSave(note: Note, draft: DetailsDraft, tz: string): Note
     details.title = title;
   }
   if (draft.domain !== start.domain) details.domain = draft.domain === "" ? null : draft.domain;
+  if (draft.urgency !== start.urgency) details.urgency = draft.urgency;
   if (draft.date !== start.date || draft.time !== start.time) {
     const due = dueFromDraft(draft.date, draft.time, tz);
     if (due === undefined) throw new RangeError("That date or time isn't valid.");
@@ -76,6 +79,7 @@ export function isDirty(note: Note, draft: DetailsDraft, tz: string): boolean {
   return (
     draft.title.trim() !== start.title ||
     draft.domain !== start.domain ||
+    draft.urgency !== start.urgency ||
     draft.date !== start.date ||
     draft.time !== start.time
   );
@@ -86,6 +90,7 @@ export function applyDetails(note: Note, details: NoteDetails): Note {
   const next: Note = { ...note };
   if (details.title !== undefined) next.title = details.title.trim();
   if (details.domain !== undefined) next.domain = details.domain;
+  if (details.urgency !== undefined) next.urgency = details.urgency;
   if (details.due !== undefined) {
     next.due = details.due?.due ?? null;
     next.due_confidence = details.due?.due_confidence ?? "none";

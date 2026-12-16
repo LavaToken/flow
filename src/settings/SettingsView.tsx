@@ -15,6 +15,7 @@ import {
   type SettingsForm,
 } from "./form";
 import { acceleratorFromKeyPress, DEFAULT_HOTKEY, formatHotkey } from "./hotkey";
+import { NotificationSettings, type NotificationSettingsProps } from "./NotificationSettings";
 import { Select, type SelectOption } from "./Select";
 import "./settings.css";
 
@@ -48,6 +49,8 @@ export interface SettingsViewProps {
   appleAvailability?: () => Promise<AppleAvailability>;
   /** Opens System Settings where Apple Intelligence is turned on. */
   openAppleSettings?: () => Promise<void>;
+  /** Reminder notifications: status, permission and a test. No section without it. */
+  notifications?: NotificationSettingsProps;
 }
 
 const PROVIDER_OPTIONS: readonly SelectOption<ProviderName>[] = [
@@ -467,6 +470,8 @@ export function SettingsView(props: SettingsViewProps) {
             )}
           </div>
         </section>
+
+        {props.notifications && <NotificationSettings {...props.notifications} />}
 
         <section className="settings-group" aria-labelledby="settings-startup">
           <h2 id="settings-startup">Startup</h2>

@@ -10,7 +10,8 @@ and sorting them out later.
    presses **Enter**. The note saves instantly and the box disappears.
 3. A **background enrichment pass** extracts structured fields from the raw text.
 4. An **expanded view** lists all notes grouped by domain.
-5. **Local notifications** fire for items with due times.
+5. **Local notifications** fire for items with due times, as banners.
+6. A **crop-out window** keeps the few most relevant notes on top of every app.
 
 ## Stack
 
@@ -33,6 +34,8 @@ Table `notes` (see `src-tauri/migrations/`):
 | `status`            | `open` \| `done`                                      | Defaults to `open`                   |
 | `enrichment_status` | `pending` \| `done` \| `failed`                       | Defaults to `pending`                |
 | `created_at`        | ISO 8601 (UTC)                                        | Set on insert                        |
+| `done_at`           | ISO 8601 (UTC) or null                                | When marked done (archived)          |
+| `urgency`           | `1` (low) \| `2` (medium) \| `3` (high) or null       | Set by the user only                 |
 
 ## Principles
 
@@ -72,10 +75,22 @@ Table `notes` (see `src-tauri/migrations/`):
       notes, writes results (`done`) or marks `failed` without touching `raw_text`, retries
       provider errors with backoff, and resumes on restart.
 - [x] **M4 — Expanded view.** List all notes grouped by domain (un-enriched notes in their
-      own group), mark done / reopen, open from tray or dock.
+      own group), mark done / reopen, open from tray or dock. Each note's details set an
+      urgency (Low / Medium / High). The crop-out button swaps the window for a small
+      always-on-top one listing the five most relevant open notes (deadline + urgency,
+      `src/domain/relevance.ts`).
 - [x] **M5 — Notifications.** Local notifications for open notes with a due time;
-      rescheduled when notes change.
+      rescheduled when notes change. On macOS they go through UserNotifications: flow asks
+      for permission at the first reminder, banners show even while flow is in front, a
+      click opens the note, and Settings shows the status with a link to System Settings.
 - [ ] **M6 — Settings.** LLM endpoint, model and API key (stored in the OS keychain),
       configurable hotkey, launch at login.
 - [ ] **M7 — Release.** Signed and notarized macOS builds, then Windows and Linux; app
       icon; auto-update.
+
+## Future work
+
+- **Relevance factors.** Ranking (`src/domain/relevance.ts`) is a sum of independent
+  `RelevanceTerm`s: deadline pressure and the user's urgency today. New factors (an
+  urgency suggested from words like "asap", per-domain weights, snoozing) are new
+  terms, not a rewrite. Enrichment must never overwrite an urgency the user set.

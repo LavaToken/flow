@@ -1,0 +1,172 @@
+/* The crop-out window: transparent, the OS draws the glass (tauri.conf.json windowEffects). */
+html[data-window="mini"],
+html[data-window="mini"] body {
+  margin: 0;
+  overflow: hidden;
+  background: transparent;
+  color-scheme: light dark;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+}
+
+.mini {
+  box-sizing: border-box;
+  padding: 6px 8px 10px;
+  color: CanvasText;
+  font-size: 13px;
+  /* Mostly opaque where the OS has no glass to draw. */
+  background: color-mix(in srgb, Canvas 78%, transparent);
+  border-radius: 18px;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* On macOS, a lighter tint over the native glass plus a hairline rim (see capture.css). */
+html[data-platform="mac"] .mini {
+  background: color-mix(in srgb, Canvas 45%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, CanvasText 16%, transparent);
+}
+
+.mini-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 26px;
+  padding: 0 2px 0 8px;
+}
+
+.mini-header h1 {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  opacity: 0.55;
+}
+
+.mini-expand {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  color: inherit;
+  background: none;
+  border: none;
+  border-radius: 6px;
+  opacity: 0.5;
+  transition:
+    opacity 160ms var(--ease-out-ios),
+    background-color 160ms var(--ease-out-ios);
+}
+
+.mini-expand:hover {
+  opacity: 0.9;
+  background: color-mix(in srgb, CanvasText 8%, transparent);
+}
+
+.mini-expand svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.mini-list {
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+  animation: mini-in 260ms var(--ease-out-ios);
+}
+
+@keyframes mini-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+
+.mini-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  transition:
+    background-color 160ms var(--ease-out-ios),
+    opacity 200ms var(--ease-in-out-ios),
+    transform 200ms var(--ease-in-out-ios);
+}
+
+.mini-note:hover {
+  background: color-mix(in srgb, CanvasText 6%, transparent);
+}
+
+.mini-note .note-check {
+  margin-top: 1px;
+}
+
+.mini-note.is-done .mini-title {
+  text-decoration: line-through;
+  opacity: 0.5;
+}
+
+.mini-note.is-leaving {
+  opacity: 0;
+  transform: translateX(8px);
+}
+
+.mini-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.mini-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mini-meta {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  opacity: 0.65;
+}
+
+.mini-meta .urgency-mark {
+  width: 10px;
+  height: 10px;
+}
+
+.mini-meta.is-overdue {
+  color: var(--urgency-3);
+  opacity: 1;
+}
+
+.mini-empty,
+.mini-error {
+  margin: 10px 8px 4px;
+  font-size: 12px;
+  opacity: 0.65;
+}
+
+.mini-error {
+  color: #d93025;
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mini-list,
+  .mini-note,
+  .mini-expand {
+    transition: none;
+    animation: none;
+  }
+}

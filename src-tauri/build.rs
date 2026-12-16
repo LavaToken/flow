@@ -7,18 +7,22 @@ fn main() {
 }
 
 /// Compiles swift/AppleLLM.swift (Apple's on-device model, see
-/// src/apple_llm.rs) into a static library and links it, with FoundationModels
-/// weakly linked so the app still launches where the framework is missing.
+/// src/apple_llm.rs) and swift/Notifications.swift (reminder banners, see
+/// src/notifications.rs) into a static library and links it, with
+/// FoundationModels weakly linked so the app still launches where the framework
+/// is missing.
 mod apple_llm {
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
-    const SOURCE: &str = "swift/AppleLLM.swift";
+    const SOURCES: [&str; 2] = ["swift/AppleLLM.swift", "swift/Notifications.swift"];
     /// Swift concurrency ships with the OS from macOS 12, so that is the floor.
     const MIN_MACOS: (u32, u32) = (12, 0);
 
     pub fn build() {
-        println!("cargo:rerun-if-changed={SOURCE}");
+        for source in SOURCES {
+            println!("cargo:rerun-if-changed={source}");
+        }
         println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
 
         let out = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR is set by cargo"));
@@ -50,10 +54,10 @@ mod apple_llm {
             ])
             .arg("-o")
             .arg(&library)
-            .arg(SOURCE)
+            .args(SOURCES)
             .status()
             .expect("could not run swiftc (install Xcode or the Command Line Tools)");
-        assert!(status.success(), "swiftc failed to build {SOURCE}");
+        assert!(status.success(), "swiftc failed to build {SOURCES:?}");
 
         println!("cargo:rustc-link-search=native={}", out.display());
         println!("cargo:rustc-link-lib=static=flow_apple_llm");
@@ -67,6 +71,7 @@ mod apple_llm {
         }
         println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
         println!("cargo:rustc-link-lib=framework=Foundation");
+        println!("cargo:rustc-link-lib=framework=UserNotifications");
         println!("cargo:rustc-link-arg=-Wl,-weak_framework,FoundationModels");
     }
 

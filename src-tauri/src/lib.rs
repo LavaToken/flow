@@ -8,6 +8,7 @@ mod llm_env;
 #[cfg(desktop)]
 mod login;
 mod main_window;
+mod mini;
 mod notifications;
 mod settings;
 
@@ -34,6 +35,19 @@ pub fn run() {
                 if let Err(err) = capture::round_corners(app.handle()) {
                     eprintln!("flow: failed to round the capture window: {err}");
                 }
+                #[cfg(target_os = "macos")]
+                if let Err(err) = capture::round_window_corners(
+                    app.handle(),
+                    mini::WINDOW_LABEL,
+                    mini::CORNER_RADIUS,
+                ) {
+                    eprintln!("flow: failed to round the crop-out window: {err}");
+                }
+                #[cfg(target_os = "macos")]
+                if let Err(err) = mini::float_everywhere(app.handle()) {
+                    eprintln!("flow: failed to float the crop-out window: {err}");
+                }
+                notifications::setup(app.handle());
                 hotkey::setup(app.handle())?;
                 main_window::setup_tray(app.handle())?;
                 login::apply_default(app.handle());
@@ -48,12 +62,15 @@ pub fn run() {
         .on_window_event(|window, event| {
             main_window::on_window_event(window, event);
             capture::on_window_event(window, event);
+            mini::on_window_event(window, event);
         })
         .invoke_handler(tauri::generate_handler![
             apple_llm::apple_llm_availability,
             apple_llm::apple_llm_respond,
             apple_llm::open_apple_intelligence_settings,
             capture::hide_capture,
+            mini::crop_out_main,
+            mini::expand_mini,
             llm_env::llm_env,
             settings::create_settings,
             settings::save_settings,
@@ -64,7 +81,11 @@ pub fn run() {
             hotkey::suspend_capture_hotkey,
             login::launch_at_login,
             login::set_launch_at_login,
-            notifications::set_notification_schedule
+            notifications::set_notification_schedule,
+            notifications::notification_status,
+            notifications::request_notifications,
+            notifications::open_notification_settings,
+            notifications::send_test_notification
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

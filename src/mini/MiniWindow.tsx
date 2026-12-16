@@ -1,0 +1,217 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { Note, NoteStatus } from "../domain/note";
+import { nextDueChange, rankNotes } from "../domain/relevance";
+import { DoneControl } from "../main-window/DoneControl";
+import { formatDue, noteLabel } from "../main-window/groups";
+import { LEAVE_MS, prefersReducedMotion } from "../main-window/motion";
+import { UrgencyMark } from "../main-window/UrgencyMark";
+import "../main-window/main-window.css";
+import "./mini.css";
+
+/** How many notes the crop-out window shows. */
+export const MINI_LIMIT = 5;
+/** How long a ticked note stays (ticked) before it slides out (ms). */
+export const MINI_TICK_MS = 600;
+/** Longest timer the browser keeps (about 24.8 days). */
+const MAX_TIMEOUT_MS = 2 ** 31 - 1;
+
+export interface MiniWindowProps {
+  loadNotes: () => Promise<Note[]>;
+  setStatus: (id: string, status: NoteStatus) => Promise<void>;
+  /** Subscribes to "notes may have changed"; returns an unsubscribe function. */
+  onNotesChanged: (callback: () => void) => () => void;
+  /** Subscribes to "the window was just shown"; returns an unsubscribe function. */
+  onShown: (callback: () => void) => () => void;
+  /** Back to the full window. */
+  expand: () => void;
+  /** Sizes the window to its content height (points). */
+  fitHeight?: (height: number) => void;
+  timeZone?: string;
+  /** Injected for tests. */
+  now?: () => Date;
+}
+
+const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/**
+ * The crop-out window: the few most relevant open notes (deadline and
+ * urgency, see domain/relevance.ts), with a done box each and a button back to
+ * the full window. Re-ranks when notes change, when shown, and when the next
+ * due time passes; it never polls.
+ */
+export function MiniWindow({
+  loadNotes,
+  setStatus,
+  onNotesChanged,
+  onShown,
+  expand,
+  fitHeight,
+  timeZone,
+  now: clock = () => new Date(),
+}: MiniWindowProps) {
+  const tz = timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const clockRef = useRef(clock);
+  useEffect(() => {
+    clockRef.current = clock;
+  });
+  const [notes, setNotes] = useState<Note[] | null>(null);
+  const [now, setNow] = useState(() => clock());
+  const [error, setError] = useState<string | null>(null);
+  /** Notes ticked here, still shown: `ticked` first, then `leaving` (sliding out). */
+  const [ticked, setTicked] = useState<ReadonlyMap<string, "ticked" | "leaving">>(() => new Map());
+  /** Bumped each time the window is shown, to replay the entrance. */
+  const [shownCount, setShownCount] = useState(0);
+
+  const reload = useCallback(
+    () =>
+      loadNotes().then(
+        (loaded) => {
+          setNotes(loaded);
+          setNow(clockRef.current());
+          setError(null);
+        },
+        (err: unknown) => setError(`Couldn't load notes: ${message(err)}`),
+      ),
+    [loadNotes],
+  );
+
+  useEffect(() => {
+    void reload();
+    return onNotesChanged(() => void reload());
+  }, [reload, onNotesChanged]);
+
+  useEffect(
+    () =>
+      onShown(() => {
+        setShownCount((n) => n + 1);
+        void reload();
+      }),
+    [onShown, reload],
+  );
+
+  // Redraw when the next deadline passes, so it moves up as overdue.
+  useEffect(() => {
+    if (!notes) return;
+    const next = nextDueChange(notes, now);
+    if (!next) return;
+    const wait = Math.min(next.getTime() - now.getTime() + 50, MAX_TIMEOUT_MS);
+    const timer = setTimeout(() => setNow(clockRef.current()), wait);
+    return () => clearTimeout(timer);
+  }, [notes, now]);
+
+  const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
+  useEffect(() => {
+    const pending = timers.current;
+    return () => pending.forEach((t) => clearTimeout(t));
+  }, []);
+  const later = useCallback((ms: number, f: () => void) => {
+    const timer = setTimeout(() => {
+      timers.current.delete(timer);
+      f();
+    }, ms);
+    timers.current.add(timer);
+  }, []);
+
+  const shown = useMemo(() => {
+    // A ticked note keeps its place until it has slid out.
+    const pool = (notes ?? []).map((n) =>
+      ticked.has(n.id) ? { ...n, status: "open" as const } : n,
+    );
+    return rankNotes(pool, now, MINI_LIMIT);
+  }, [notes, ticked, now]);
+
+  const tick = useCallback(
+    (note: Note) => {
+      if (ticked.has(note.id)) return;
+      setTicked((prev) => new Map(prev).set(note.id, "ticked"));
+      const reduced = prefersReducedMotion();
+      later(reduced ? 0 : MINI_TICK_MS, () => {
+        setTicked((prev) => new Map(prev).set(note.id, "leaving"));
+        later(reduced ? 0 : LEAVE_MS, () => {
+          setTicked((prev) => {
+            const next = new Map(prev);
+            next.delete(note.id);
+            return next;
+          });
+        });
+      });
+      setStatus(note.id, "done").then(reload, (err: unknown) => {
+        setError(`Couldn't update note: ${message(err)}`);
+        setTicked((prev) => {
+          const next = new Map(prev);
+          next.delete(note.id);
+          return next;
+        });
+      });
+    },
+    [ticked, later, setStatus, reload],
+  );
+
+  const rootRef = useRef<HTMLDivElement>(null);
+  const fittedRef = useRef(0);
+  useLayoutEffect(() => {
+    const height = rootRef.current?.offsetHeight ?? 0;
+    if (height > 0 && height !== fittedRef.current) {
+      fittedRef.current = height;
+      fitHeight?.(height);
+    }
+  });
+
+  return (
+    <div ref={rootRef} className="mini">
+      <header className="mini-header" data-tauri-drag-region>
+        <h1 data-tauri-drag-region>Up next</h1>
+        <button
+          type="button"
+          className="mini-expand"
+          aria-label="Expand"
+          title="Back to the full window"
+          onClick={expand}
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9" />
+          </svg>
+        </button>
+      </header>
+      {error && (
+        <p className="mini-error" role="alert">
+          {error}
+        </p>
+      )}
+      {notes !== null && shown.length === 0 && !error && <p className="mini-empty">All clear.</p>}
+      {shown.length > 0 && (
+        <ul key={shownCount} className="mini-list" aria-label="Most relevant notes">
+          {shown.map((note) => {
+            const state = ticked.get(note.id);
+            const due = formatDue(note, tz);
+            const overdue =
+              note.due !== null && due !== null && Date.parse(note.due) <= now.getTime();
+            return (
+              <li
+                key={note.id}
+                className={`mini-note${state ? " is-done" : ""}${state === "leaving" ? " is-leaving" : ""}`}
+              >
+                <DoneControl
+                  done={state !== undefined}
+                  onToggle={() => tick(note)}
+                  onFocus={() => {}}
+                />
+                <div className="mini-text">
+                  <span className="mini-title" title={note.raw_text}>
+                    {noteLabel(note)}
+                  </span>
+                  {(due || note.urgency !== null) && (
+                    <span className={`mini-meta${overdue ? " is-overdue" : ""}`}>
+                      <UrgencyMark urgency={note.urgency} />
+                      {due && <span>{overdue ? `Overdue · ${due}` : due}</span>}
+                    </span>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}

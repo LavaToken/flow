@@ -32,6 +32,7 @@ describe("migrations", () => {
       "enrichment_status",
       "created_at",
       "done_at",
+      "urgency",
     ]);
   });
 
@@ -78,6 +79,7 @@ describe("notes.create", () => {
       enrichment_status: "pending",
       created_at: "2026-12-11T17:30:00.000Z",
       done_at: null,
+      urgency: null,
     });
     expect(await notes.get("n1")).toEqual(note);
   });
@@ -330,6 +332,37 @@ describe("notes.setDetails", () => {
       notes.setDetails("n1", { due: { due: "friday", due_confidence: "exact" } }),
     ).rejects.toBeInstanceOf(RangeError);
     expect(await notes.get("n1")).toEqual(before);
+  });
+
+  it("sets and clears urgency, and enrichment leaves it alone", async () => {
+    await notes.create("call scott fri", { id: "n1" });
+    await notes.setDetails("n1", { urgency: 3 });
+    expect((await notes.get("n1"))?.urgency).toBe(3);
+    await notes.completeEnrichment("n1", PARSED);
+    expect((await notes.get("n1"))?.urgency).toBe(3);
+    await notes.setDetails("n1", { urgency: null });
+    expect((await notes.get("n1"))?.urgency).toBeNull();
+  });
+
+  it("rejects an unknown urgency in code and in the schema", async () => {
+    await notes.create("x", { id: "n1" });
+    await expect(notes.setDetails("n1", { urgency: 4 as unknown as 3 })).rejects.toBeInstanceOf(
+      RangeError,
+    );
+    expect(() => raw.prepare("UPDATE notes SET urgency = 0 WHERE id = 'n1'").run()).toThrow();
+    expect((await notes.get("n1"))?.urgency).toBeNull();
+  });
+
+  it("adds urgency to notes saved before it existed, unset", () => {
+    const old = new Database(":memory:");
+    applyMigrations(old, 2);
+    old
+      .prepare(
+        `INSERT INTO notes (id, raw_text, created_at) VALUES ('a', 'x', '2026-01-01T00:00:00Z')`,
+      )
+      .run();
+    applyMigrations(old);
+    expect(old.prepare("SELECT urgency FROM notes").get()).toEqual({ urgency: null });
   });
 
   it("keeps a domain and due set before enrichment finishes", async () => {

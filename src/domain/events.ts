@@ -12,3 +12,9 @@ export const OPEN_SETTINGS_EVENT = "settings://open";
  * id; the capture window (where enrichment runs) queues it.
  */
 export const NOTE_SAVED_EVENT = "notes://saved";
+
+/** Sent (by Rust) to the crop-out window each time it is shown; it reloads. */
+export const MINI_SHOWN_EVENT = "mini://shown";
+
+/** Sent (by Rust) to the main window with a note id when the user clicks its reminder. */
+export const OPEN_NOTE_EVENT = "notes://open";

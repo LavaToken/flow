@@ -17,7 +17,9 @@ import { ArchiveView } from "./ArchiveView";
 import { formatDue, groupNotes, isUnsorted, noteLabel } from "./groups";
 import { LEAVE_MS, prefersReducedMotion, usePresence } from "./motion";
 import { NewNote } from "./NewNote";
+import { DoneControl } from "./DoneControl";
 import { NotePanel } from "./NotePanel";
+import { UrgencyMark } from "./UrgencyMark";
 import "./main-window.css";
 
 export interface MainWindowProps {
@@ -46,6 +48,16 @@ export interface MainWindowProps {
   renderSettings?: () => ReactNode;
   /** Subscribes to "show settings" from outside (the tray); returns an unsubscribe function. */
   onSettingsRequested?: (callback: () => void) => () => void;
+  /**
+   * Swaps this window for the small always-on-top crop-out window. Without it
+   * there is no crop-out button.
+   */
+  cropOut?: () => void;
+  /**
+   * Subscribes to "open this note" (a click on its reminder banner); returns an
+   * unsubscribe function. The note is selected, with its details open.
+   */
+  onOpenNoteRequested?: (callback: (id: string) => void) => () => void;
 }
 
 interface Draft {
@@ -82,6 +94,8 @@ export function MainWindow({
   hotkey = DEFAULT_HOTKEY,
   renderSettings,
   onSettingsRequested,
+  cropOut,
+  onOpenNoteRequested,
 }: MainWindowProps) {
   const shortcut = hotkey === null ? null : formatHotkey(hotkey);
   const tz = timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -340,6 +354,17 @@ export function MainWindow({
   const hideArchive = useCallback(() => setArchiveOpen(false), []);
 
   useEffect(() => {
+    if (!onOpenNoteRequested) return;
+    return onOpenNoteRequested((id) => {
+      setSettingsOpen(false);
+      setArchiveOpen(false);
+      void reload().then(() => {
+        if (notesRef.current?.some((n) => n.id === id && n.status === "open")) select(id);
+      });
+    });
+  }, [onOpenNoteRequested, reload, select]);
+
+  useEffect(() => {
     if (!renderSettings || !onSettingsRequested) return;
     return onSettingsRequested(showSettings);
   }, [renderSettings, onSettingsRequested, showSettings]);
@@ -456,29 +481,48 @@ export function MainWindow({
   return (
     <>
       <main className="notes" inert={layerOpen} onClick={onBackgroundClick}>
-        <button
-          type="button"
-          className={`notes-archive${renderSettings ? "" : " is-last"}`}
-          aria-label="Archive"
-          title="Archive"
-          onClick={showArchive}
-        >
-          <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-            <rect x="2" y="3" width="12" height="3.2" rx="1" />
-            <path d="M3.2 6.2v6.3a1 1 0 0 0 1 1h7.6a1 1 0 0 0 1-1V6.2M6.5 9h3" />
-          </svg>
-        </button>
-        {renderSettings && (
+        <div className="notes-toolbar">
           <button
             type="button"
-            className="notes-settings"
-            aria-label="Settings"
-            title="Settings"
-            onClick={showSettings}
+            className="notes-tool"
+            aria-label="Archive"
+            title="Archive"
+            onClick={showArchive}
           >
-            ⚙
+            <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+              <rect x="2" y="3" width="12" height="3.2" rx="1" />
+              <path d="M3.2 6.2v6.3a1 1 0 0 0 1 1h7.6a1 1 0 0 0 1-1V6.2M6.5 9h3" />
+            </svg>
           </button>
-        )}
+          {renderSettings && (
+            <button
+              type="button"
+              className="notes-tool"
+              aria-label="Settings"
+              title="Settings"
+              onClick={showSettings}
+            >
+              ⚙
+            </button>
+          )}
+          {cropOut && (
+            <button
+              type="button"
+              className="notes-tool"
+              aria-label="Crop out"
+              title="Crop out: a small window that stays on top"
+              onClick={() => {
+                select(null);
+                cropOut();
+              }}
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                <rect x="1.75" y="3" width="12.5" height="10" rx="2" />
+                <rect className="is-filled" x="8.25" y="5" width="4.25" height="3.25" rx="0.8" />
+              </svg>
+            </button>
+          )}
+        </div>
         {error && (
           <p className="notes-error" role="alert">
             {error}
@@ -695,6 +739,7 @@ function NoteRow({
         {isUnsorted(note) && note.enrichment_status === "failed" && (
           <span className="note-tag">couldn&apos;t sort</span>
         )}
+        <UrgencyMark urgency={note.urgency} />
         {due && <span className="note-due">{due}</span>}
       </div>
       {panel.mounted && (
@@ -708,38 +753,6 @@ function NoteRow({
         />
       )}
     </li>
-  );
-}
-
-/** A round done/reopen checkbox with an animated tick. */
-function DoneControl({
-  done,
-  onToggle,
-  onFocus,
-}: {
-  done: boolean;
-  onToggle: () => void;
-  onFocus: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      role="checkbox"
-      aria-checked={done}
-      aria-label={done ? "Reopen" : "Mark done"}
-      className="note-check"
-      // A click shouldn't take focus from the list; Tab still reaches it.
-      onMouseDown={(e) => e.preventDefault()}
-      onFocus={onFocus}
-      onClick={(e) => {
-        e.stopPropagation();
-        onToggle();
-      }}
-    >
-      <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-        <path d="M4.5 8.5 7 11l4.5-5.5" />
-      </svg>
-    </button>
   );
 }
 

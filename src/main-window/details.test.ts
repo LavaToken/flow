@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { Note } from "../domain/note";
-import { detailsToSave, draftFromNote, dueFromDraft, isDirty } from "./details";
+import { applyDetails, detailsToSave, draftFromNote, dueFromDraft, isDirty } from "./details";
 
 const LA = "America/Los_Angeles";
 
@@ -17,6 +17,7 @@ function note(overrides: Partial<Note> = {}): Note {
     enrichment_status: "done",
     created_at: "2026-12-10T00:00:00.000Z",
     done_at: null,
+    urgency: null,
     ...overrides,
   };
 }
@@ -29,6 +30,7 @@ describe("draftFromNote", () => {
       date: "2026-12-18",
       time: "15:30",
       domain: "career",
+      urgency: null,
     });
     expect(draftFromNote(n, "Asia/Tokyo")).toMatchObject({ date: "2026-12-19", time: "08:30" });
   });
@@ -45,6 +47,7 @@ describe("draftFromNote", () => {
       date: "2026-12-18",
       time: "",
       domain: "",
+      urgency: null,
     });
   });
 });
@@ -90,6 +93,18 @@ describe("detailsToSave", () => {
       due: { due: "2026-12-18T16:00:00.000Z", due_confidence: "exact" },
     });
     expect(detailsToSave(n, { ...draft, date: "", time: "" }, LA)).toEqual({ due: null });
+  });
+
+  it("saves, clears and applies urgency", () => {
+    const n = note();
+    const draft = { ...draftFromNote(n, LA), urgency: 2 as const };
+    expect(isDirty(n, draft, LA)).toBe(true);
+    expect(detailsToSave(n, draft, LA)).toEqual({ urgency: 2 });
+    expect(applyDetails(n, { urgency: 2 }).urgency).toBe(2);
+    const urgent = note({ urgency: 3 });
+    expect(detailsToSave(urgent, { ...draftFromNote(urgent, LA), urgency: null }, LA)).toEqual({
+      urgency: null,
+    });
   });
 
   it("rejects a blank title", () => {

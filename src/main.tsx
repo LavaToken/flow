@@ -15,6 +15,8 @@ import { createNotesRepository } from "./db/notes";
 import { tauriDriver, warmUp } from "./db/tauriDriver";
 import { MainApp } from "./main-window/MainApp";
 import { onNotesChanged } from "./main-window/bridge";
+import { cropOut, expandMini, fitMiniHeight, onMiniShown } from "./mini/bridge";
+import { MiniWindow } from "./mini/MiniWindow";
 import { setNotificationSchedule } from "./notifications/bridge";
 import { createSyncReminders } from "./notifications/schedule";
 import { onSettingsChanged } from "./settings/bridge";
@@ -23,6 +25,7 @@ import { watchForUpdates } from "./update/install";
 const notes = createNotesRepository(tauriDriver);
 const label = getCurrentWindow().label;
 const isCapture = label === "capture";
+const isMini = label === "mini";
 document.documentElement.dataset.window = label;
 // macOS draws real glass behind the capture bar, so it can use a lighter tint.
 document.documentElement.dataset.platform = /Mac/.test(navigator.userAgent) ? "mac" : "other";
@@ -109,6 +112,8 @@ async function deleteNote(id: string) {
 }
 async function setNoteStatus(id: string, status: NoteStatus) {
   await notes.setStatus(id, status);
+  // The other list (main or crop-out) reloads when it is next shown; tell it now too.
+  notifyNotesChanged();
   void syncReminders();
 }
 async function setNoteDetails(id: string, details: NoteDetails) {
@@ -122,6 +127,15 @@ root.render(
   <React.StrictMode>
     {isCapture ? (
       <CaptureWindow save={saveNote} hide={hideCapture} onShown={onCaptureShown} />
+    ) : isMini ? (
+      <MiniWindow
+        loadNotes={() => notes.list()}
+        setStatus={setNoteStatus}
+        onNotesChanged={onNotesChanged}
+        onShown={onMiniShown}
+        expand={() => void expandMini()}
+        fitHeight={fitMiniHeight}
+      />
     ) : (
       <MainApp
         loadNotes={loadNotes}
@@ -130,6 +144,7 @@ root.render(
         addNote={saveNote}
         setDetails={setNoteDetails}
         onNotesChanged={onNotesChanged}
+        cropOut={() => void cropOut()}
       />
     )}
   </React.StrictMode>,

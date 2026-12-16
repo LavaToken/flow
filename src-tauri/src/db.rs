@@ -22,6 +22,12 @@ pub fn migrations() -> Vec<Migration> {
             sql: include_str!("../migrations/0002_add_done_at.sql"),
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 3,
+            description: "add_urgency",
+            sql: include_str!("../migrations/0003_add_urgency.sql"),
+            kind: MigrationKind::Up,
+        },
     ]
 }
 

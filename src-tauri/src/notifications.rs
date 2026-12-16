@@ -3,14 +3,27 @@
 //! `set_notification_schedule`; this module keeps one timer per note and shows
 //! a native notification when it fires. Timers live here rather than in JS
 //! because macOS throttles timers in hidden webviews.
+//!
+//! In a bundled macOS app, reminders go through Apple's UserNotifications
+//! (swift/Notifications.swift): flow asks for permission the first time it has
+//! a reminder to schedule, banners show even while flow is in front, and a
+//! click opens the main window on that note. Elsewhere (and in `tauri dev`,
+//! which isn't a bundle) tauri-plugin-notification shows them.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tauri::async_runtime::JoinHandle;
-use tauri::{AppHandle, Manager, Runtime, State};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use tauri_plugin_notification::NotificationExt;
+
+use crate::main_window;
+
+/// Sent to the main window with a note id when the user clicks its reminder
+/// (see `src/domain/events.ts`).
+pub const OPEN_NOTE_EVENT: &str = "notes://open";
 
 /// Longest single sleep. Re-checking the wall clock this often means a Mac
 /// that slept past a due time still fires soon after it wakes.
@@ -70,13 +83,7 @@ async fn wait_until(at_ms: f64) {
 fn spawn<R: Runtime>(app: AppHandle<R>, reminder: Reminder) -> JoinHandle<()> {
     tauri::async_runtime::spawn(async move {
         wait_until(reminder.at_ms).await;
-        match app
-            .notification()
-            .builder()
-            .title(&reminder.title)
-            .body(&reminder.body)
-            .show()
-        {
+        match deliver(&app, &reminder.id, &reminder.title, &reminder.body).await {
             Ok(()) => eprintln!("flow: showed reminder {}", reminder.id),
             Err(err) => eprintln!("flow: failed to show reminder {}: {err}", reminder.id),
         }
@@ -91,6 +98,99 @@ fn spawn<R: Runtime>(app: AppHandle<R>, reminder: Reminder) -> JoinHandle<()> {
             entries.remove(&reminder.id);
         }
     })
+}
+
+/// Shows a notification now: UserNotifications where it works, else the plugin.
+async fn deliver<R: Runtime>(
+    app: &AppHandle<R>,
+    id: &str,
+    title: &str,
+    body: &str,
+) -> Result<(), String> {
+    if native::supported() {
+        return native::show(id, title, body).await;
+    }
+    app.notification()
+        .builder()
+        .title(title)
+        .body(body)
+        .show()
+        .map_err(|err| err.to_string())
+}
+
+/// Set once flow has asked for permission this run.
+static ASKED: AtomicBool = AtomicBool::new(false);
+
+/// Asks for permission the first time there is a reminder to schedule. macOS
+/// shows its prompt only once ever; later asks return the user's choice.
+fn ask_once() {
+    if !native::supported() || ASKED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    tauri::async_runtime::spawn(async {
+        let granted = native::request().await;
+        eprintln!(
+            "flow: notifications {}",
+            if granted { "allowed" } else { "not allowed" }
+        );
+    });
+}
+
+/// Whether flow may show notifications, and how (what the user picked in System Settings).
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct NotificationStatus {
+    /// granted, denied, not_determined, or unsupported (not a bundled macOS app).
+    permission: String,
+    /// banner, alert, none or unknown.
+    style: String,
+}
+
+fn parse_status(text: &str) -> NotificationStatus {
+    let mut parts = text.split_whitespace();
+    let permission = parts.next().unwrap_or("unsupported").to_string();
+    let style = parts.next().unwrap_or("unknown").to_string();
+    NotificationStatus { permission, style }
+}
+
+/// Installs the click handler for reminders. Call once from setup.
+pub fn setup(app: &AppHandle) {
+    native::setup(app);
+}
+
+/// Opens the main window on the note whose reminder was clicked.
+fn open_note<R: Runtime>(app: &AppHandle<R>, id: &str) {
+    if let Err(err) = main_window::show(app) {
+        eprintln!("flow: failed to show main window: {err}");
+    }
+    if let Err(err) = app.emit_to(main_window::WINDOW_LABEL, OPEN_NOTE_EVENT, id) {
+        eprintln!("flow: failed to open note {id}: {err}");
+    }
+}
+
+#[tauri::command]
+pub async fn notification_status() -> NotificationStatus {
+    parse_status(&native::status().await)
+}
+
+/// Asks for permission (macOS prompts only the first time), then reports the status.
+#[tauri::command]
+pub async fn request_notifications() -> NotificationStatus {
+    ASKED.store(true, Ordering::SeqCst);
+    native::request().await;
+    parse_status(&native::status().await)
+}
+
+/// Opens System Settings › Notifications at flow, where the user allows
+/// notifications and picks Banners or Alerts.
+#[tauri::command]
+pub fn open_notification_settings<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+    native::open_settings(&app.config().identifier)
+}
+
+/// Shows a sample reminder now, from the settings view.
+#[tauri::command]
+pub async fn send_test_notification<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+    deliver(&app, "flow-test", "flow", "Reminders will look like this.").await
 }
 
 /// Replaces the whole schedule: cancels reminders not in `reminders` (or
@@ -109,6 +209,9 @@ pub fn set_notification_schedule<R: Runtime>(
         .iter()
         .map(|(id, (r, _))| (id.clone(), r.clone()))
         .collect();
+    if !reminders.is_empty() {
+        ask_once();
+    }
     let (cancel, start) = plan(&current, &reminders);
     for id in cancel {
         if let Some((_, handle)) = entries.remove(&id) {
@@ -122,9 +225,181 @@ pub fn set_notification_schedule<R: Runtime>(
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+mod native {
+    use std::ffi::{CStr, CString, c_char, c_void};
+    use std::sync::OnceLock;
+    use std::sync::mpsc::{SyncSender, sync_channel};
+    use tauri::AppHandle;
+
+    type BoolCallback = extern "C" fn(*mut c_void, bool);
+    type TextCallback = extern "C" fn(*mut c_void, *const c_char);
+    type OpenedCallback = extern "C" fn(*const c_char);
+
+    unsafe extern "C" {
+        fn flow_notify_supported() -> bool;
+        fn flow_notify_setup(opened: OpenedCallback);
+        fn flow_notify_request(context: *mut c_void, callback: BoolCallback);
+        fn flow_notify_status(context: *mut c_void, callback: TextCallback);
+        fn flow_notify_show(
+            id: *const c_char,
+            title: *const c_char,
+            body: *const c_char,
+            context: *mut c_void,
+            callback: TextCallback,
+        );
+    }
+
+    /// The app, for the click handler (Swift calls it with no context).
+    static APP: OnceLock<AppHandle> = OnceLock::new();
+
+    pub fn supported() -> bool {
+        // SAFETY: reads the main bundle; no arguments.
+        unsafe { flow_notify_supported() }
+    }
+
+    extern "C" fn on_opened(id: *const c_char) {
+        if id.is_null() {
+            return;
+        }
+        // SAFETY: Swift passes a NUL-terminated string valid for this call.
+        let id = unsafe { CStr::from_ptr(id) }.to_string_lossy().into_owned();
+        if let Some(app) = APP.get() {
+            super::open_note(app, &id);
+        }
+    }
+
+    pub fn setup(app: &AppHandle) {
+        if APP.set(app.clone()).is_ok() {
+            // SAFETY: `on_opened` lives for the whole program.
+            unsafe { flow_notify_setup(on_opened) };
+        }
+    }
+
+    extern "C" fn on_bool(context: *mut c_void, value: bool) {
+        // SAFETY: `context` is the Box made in `request`; Swift calls this exactly once.
+        let sender = unsafe { Box::from_raw(context.cast::<SyncSender<bool>>()) };
+        let _ = sender.send(value);
+    }
+
+    extern "C" fn on_text(context: *mut c_void, text: *const c_char) {
+        // SAFETY: `context` is the Box made in `text_call`; Swift calls this exactly once.
+        let sender = unsafe { Box::from_raw(context.cast::<SyncSender<Option<String>>>()) };
+        let text = (!text.is_null()).then(|| {
+            // SAFETY: Swift passes a NUL-terminated string valid for this call.
+            unsafe { CStr::from_ptr(text) }
+                .to_string_lossy()
+                .into_owned()
+        });
+        let _ = sender.send(text);
+    }
+
+    pub async fn request() -> bool {
+        let (sender, receiver) = sync_channel::<bool>(1);
+        let context = Box::into_raw(Box::new(sender)).cast::<c_void>();
+        // SAFETY: Swift hands `context` back to `on_bool` exactly once.
+        unsafe { flow_notify_request(context, on_bool) };
+        tauri::async_runtime::spawn_blocking(move || receiver.recv().unwrap_or(false))
+            .await
+            .unwrap_or(false)
+    }
+
+    /// Runs a Swift call that answers once through a `TextCallback`.
+    async fn text_call(call: impl FnOnce(*mut c_void)) -> Option<String> {
+        let (sender, receiver) = sync_channel::<Option<String>>(1);
+        call(Box::into_raw(Box::new(sender)).cast::<c_void>());
+        tauri::async_runtime::spawn_blocking(move || receiver.recv().ok().flatten())
+            .await
+            .ok()
+            .flatten()
+    }
+
+    pub async fn status() -> String {
+        // SAFETY: Swift hands the context back to `on_text` exactly once.
+        text_call(|context| unsafe { flow_notify_status(context, on_text) })
+            .await
+            .unwrap_or_else(|| "unsupported unknown".into())
+    }
+
+    pub async fn show(id: &str, title: &str, body: &str) -> Result<(), String> {
+        let id = CString::new(id).map_err(|e| e.to_string())?;
+        let title = CString::new(title).map_err(|e| e.to_string())?;
+        let body = CString::new(body).map_err(|e| e.to_string())?;
+        // SAFETY: Swift copies the strings before returning and hands the
+        // context back to `on_text` exactly once.
+        let error = text_call(|context| unsafe {
+            flow_notify_show(id.as_ptr(), title.as_ptr(), body.as_ptr(), context, on_text)
+        })
+        .await;
+        error.map_or(Ok(()), Err)
+    }
+
+    pub fn open_settings(identifier: &str) -> Result<(), String> {
+        let url = format!(
+            "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id={identifier}"
+        );
+        std::process::Command::new("open")
+            .arg(&url)
+            .status()
+            .map_err(|err| err.to_string())
+            .and_then(|status| {
+                if status.success() {
+                    Ok(())
+                } else {
+                    Err(format!("open {url} failed: {status}"))
+                }
+            })
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+mod native {
+    use tauri::AppHandle;
+
+    pub fn supported() -> bool {
+        false
+    }
+
+    pub fn setup(_app: &AppHandle) {}
+
+    pub async fn request() -> bool {
+        false
+    }
+
+    pub async fn status() -> String {
+        "unsupported unknown".into()
+    }
+
+    pub async fn show(_id: &str, _title: &str, _body: &str) -> Result<(), String> {
+        Err("system notifications are only used on macOS".into())
+    }
+
+    pub fn open_settings(_identifier: &str) -> Result<(), String> {
+        Err("notification settings are only linked on macOS".into())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_the_swift_status() {
+        assert_eq!(
+            parse_status("granted banner"),
+            NotificationStatus {
+                permission: "granted".into(),
+                style: "banner".into()
+            }
+        );
+        assert_eq!(parse_status("").permission, "unsupported");
+        assert_eq!(parse_status("denied").style, "unknown");
+    }
+
+    #[test]
+    fn a_test_binary_is_not_a_bundle() {
+        assert!(!native::supported());
+    }
 
     fn reminder(id: &str, at_ms: f64) -> Reminder {
         Reminder {

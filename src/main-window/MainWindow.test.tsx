@@ -23,6 +23,7 @@ function note(id: string, overrides: Partial<Note> = {}): Note {
     enrichment_status: "done",
     created_at: "2026-12-10T00:00:00.000Z",
     done_at: null,
+    urgency: null,
     ...overrides,
   };
 }
@@ -329,6 +330,60 @@ describe("MainWindow", () => {
     await waitFor(() =>
       expect(screen.getByRole("listbox").getAttribute("aria-labelledby")).toBe("group-personal"),
     );
+  });
+
+  it("sets urgency from the details right away, flags the row and clears it", async () => {
+    const user = userEvent.setup();
+    const { setDetails } = setup([note("a")]);
+    await user.click(await screen.findByText("Title a"));
+    expect(screen.getByLabelText("Urgency")).toHaveValue("");
+    await user.selectOptions(screen.getByLabelText("Urgency"), "High");
+    expect(setDetails).toHaveBeenCalledWith("a", { urgency: 3 });
+    await waitFor(() =>
+      expect(screen.getByRole("img", { name: "High urgency" })).toBeInTheDocument(),
+    );
+    await user.selectOptions(screen.getByLabelText("Urgency"), "No urgency");
+    expect(setDetails).toHaveBeenLastCalledWith("a", { urgency: null });
+    await waitFor(() => expect(screen.queryByRole("img", { name: /urgency/ })).toBeNull());
+  });
+
+  it("crops out from the toolbar, closing the editor first", async () => {
+    const user = userEvent.setup();
+    const cropOut = vi.fn();
+    setup([note("a")], { cropOut });
+    await user.click(await screen.findByText("Title a"));
+    expect(editor()).not.toBeNull();
+    await user.click(screen.getByRole("button", { name: "Crop out" }));
+    expect(cropOut).toHaveBeenCalledOnce();
+    await waitFor(() => expect(selected()).toBeUndefined());
+  });
+
+  it("opens the note whose reminder was clicked, closing settings first", async () => {
+    let open: (id: string) => void = () => {};
+    const onOpenNoteRequested = (cb: (id: string) => void) => {
+      open = cb;
+      return () => {};
+    };
+    setup(
+      [note("a"), note("b"), note("gone", { status: "done", done_at: "2026-12-11T00:00:00.000Z" })],
+      {
+        onOpenNoteRequested,
+        renderSettings: () => <p>settings form</p>,
+      },
+    );
+    await screen.findByText("Title a");
+    await userEvent.setup().click(screen.getByRole("button", { name: "Settings" }));
+    act(() => open("b"));
+    await waitFor(() => expect(selected()).toBe(row("Title b")));
+    expect(editor()).not.toBeNull();
+    act(() => open("gone"));
+    await waitFor(() => expect(selected()).toBe(row("Title b")));
+  });
+
+  it("has no crop-out button without cropOut", async () => {
+    setup([note("a")]);
+    await screen.findByText("Title a");
+    expect(screen.queryByRole("button", { name: "Crop out" })).toBeNull();
   });
 
   it("reloads when notes change elsewhere and unsubscribes on unmount", async () => {

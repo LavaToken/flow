@@ -39,6 +39,26 @@
         "visibleOnAllWorkspaces": true,
         "shadow": true,
         "focus": true
+      },
+      {
+        "label": "mini",
+        "title": "flow",
+        "width": 300,
+        "height": 120,
+        "decorations": false,
+        "transparent": true,
+        "windowEffects": {
+          "effects": ["liquidGlassRegular", "hudWindow", "acrylic"],
+          "state": "active",
+          "radius": 18
+        },
+        "alwaysOnTop": true,
+        "visible": false,
+        "resizable": false,
+        "skipTaskbar": true,
+        "visibleOnAllWorkspaces": true,
+        "shadow": true,
+        "focus": false
       }
     ],
     "security": {

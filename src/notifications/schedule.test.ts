@@ -18,6 +18,7 @@ function note(id: string, overrides: Partial<Note> = {}): Note {
     enrichment_status: "done",
     created_at: "2026-12-14T00:00:00.000Z",
     done_at: null,
+    urgency: null,
     ...overrides,
   };
 }

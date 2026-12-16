@@ -1,4 +1,12 @@
-import { ARCHIVE_DAYS, DOMAINS, type Domain, type Note, type NoteStatus } from "../domain/note";
+import {
+  ARCHIVE_DAYS,
+  DOMAINS,
+  URGENCIES,
+  type Domain,
+  type Note,
+  type NoteStatus,
+  type Urgency,
+} from "../domain/note";
 import type { ParsedNote } from "../domain/parser";
 import type { SqlDriver } from "./driver";
 
@@ -30,6 +38,8 @@ export interface NoteDetails {
   domain?: Domain | null;
   /** null clears the due date (`due_confidence = 'none'`). */
   due?: DueEdit | null;
+  /** null clears it. */
+  urgency?: Urgency | null;
 }
 
 export interface NotesRepository {
@@ -67,8 +77,9 @@ export interface NotesRepository {
   setTitle(id: string, title: string): Promise<void>;
   /**
    * Writes the given derived fields in one update. Never touches raw_text. A later
-   * enrichment keeps a title, domain or due date set here. Throws EmptyNoteError for
-   * a blank title and RangeError for an unknown domain or an invalid due instant.
+   * enrichment keeps a title, domain or due date set here (and never touches urgency).
+   * Throws EmptyNoteError for a blank title and RangeError for an unknown domain or
+   * urgency, or an invalid due instant.
    */
   setDetails(id: string, details: NoteDetails): Promise<void>;
 }
@@ -103,6 +114,7 @@ export function createNotesRepository(db: SqlDriver): NotesRepository {
         enrichment_status: "pending",
         created_at: (options.now ?? new Date()).toISOString(),
         done_at: null,
+        urgency: null,
       };
 
       await db.execute(
@@ -162,7 +174,7 @@ export function createNotesRepository(db: SqlDriver): NotesRepository {
 
     async setDetails(id, details) {
       const sets: string[] = [];
-      const params: (string | null)[] = [];
+      const params: (string | number | null)[] = [];
       if (details.title !== undefined) {
         const text = details.title.trim();
         if (text.length === 0) throw new EmptyNoteError();
@@ -186,6 +198,13 @@ export function createNotesRepository(db: SqlDriver): NotesRepository {
           due === null ? null : new Date(due.due).toISOString(),
           due?.due_confidence ?? "none",
         );
+      }
+      if (details.urgency !== undefined) {
+        if (details.urgency !== null && !URGENCIES.includes(details.urgency)) {
+          throw new RangeError(`Unknown urgency: ${String(details.urgency)}`);
+        }
+        sets.push("urgency = ?");
+        params.push(details.urgency);
       }
       if (sets.length === 0) return;
       await db.execute(`UPDATE notes SET ${sets.join(", ")} WHERE id = ?`, [...params, id]);

@@ -1,7 +1,14 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Permissions for the main and capture windows",
-  "windows": ["main", "capture"],
-  "permissions": ["core:default", "sql:default", "sql:allow-execute", "updater:default"]
+  "description": "Permissions for the main, capture and crop-out windows",
+  "windows": ["main", "capture", "mini"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-set-size",
+    "sql:default",
+    "sql:allow-execute",
+    "updater:default"
+  ]
 }

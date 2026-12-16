@@ -1,5 +1,5 @@
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
-import { DOMAINS, type Domain } from "../domain/note";
+import { DOMAINS, URGENCIES, URGENCY_LABELS, type Domain, type Urgency } from "../domain/note";
 import type { DetailsDraft } from "./details";
 
 const DOMAIN_LABELS: Record<Domain, string> = {
@@ -21,8 +21,8 @@ export interface NotePanelProps {
 }
 
 /**
- * The details that open under the selected note: due date, time and domain, as
- * quiet inline controls. A domain pick or clearing the date saves at once; a
+ * The details that open under the selected note: due date, time, domain and
+ * urgency, as quiet inline controls. A domain or urgency pick or clearing the date saves at once; a
  * date or time saves when its field loses focus or on Enter. Escape reverts.
  * The title is edited on the row itself.
  */
@@ -113,6 +113,31 @@ export function NotePanel({ noteId, draft, leaving, onChange, onSave, onRevert }
             {DOMAINS.map((d) => (
               <option key={d} value={d}>
                 {DOMAIN_LABELS[d]}
+              </option>
+            ))}
+          </select>
+        </span>
+        <span
+          className={`note-chip${draft.urgency === null ? "" : ` note-urgency-${draft.urgency}`}`}
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <path d="M4 14V2.5M4 3h7.5l-1.6 2.75L11.5 8.5H4" />
+          </svg>
+          <select
+            id={id("urgency")}
+            aria-label="Urgency"
+            value={draft.urgency ?? ""}
+            onChange={(e) => {
+              const value = Number(e.target.value);
+              const urgency = URGENCIES.find((u) => u === value) ?? null;
+              onChange({ ...draft, urgency });
+              onSave();
+            }}
+          >
+            <option value="">No urgency</option>
+            {URGENCIES.map((u: Urgency) => (
+              <option key={u} value={u}>
+                {URGENCY_LABELS[u]}
               </option>
             ))}
           </select>

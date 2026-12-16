@@ -21,9 +21,20 @@ pub const CORNER_RADIUS: f64 = 30.0;
 /// windows; without this they show around the glass.
 #[cfg(target_os = "macos")]
 pub fn round_corners<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+    round_window_corners(app, WINDOW_LABEL, CORNER_RADIUS)
+}
+
+/// Clips a borderless window's frame to rounded corners of `radius` points (see
+/// `round_corners`). Call only from setup, on the main thread.
+#[cfg(target_os = "macos")]
+pub fn round_window_corners<R: Runtime>(
+    app: &AppHandle<R>,
+    label: &str,
+    radius: f64,
+) -> tauri::Result<()> {
     use objc2_app_kit::NSWindow;
 
-    let Some(window) = app.get_webview_window(WINDOW_LABEL) else {
+    let Some(window) = app.get_webview_window(label) else {
         return Ok(());
     };
     let ptr = window.ns_window()?.cast::<NSWindow>();
@@ -37,7 +48,7 @@ pub fn round_corners<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         let frame = unsafe { content.superview() }.unwrap_or(content);
         frame.setWantsLayer(true);
         if let Some(layer) = frame.layer() {
-            layer.setCornerRadius(CORNER_RADIUS);
+            layer.setCornerRadius(radius);
             layer.setMasksToBounds(true);
         }
     }
@@ -93,7 +104,11 @@ mod focus {
             return;
         };
         for (label, window) in app.webview_windows() {
-            if label == WINDOW_LABEL || !window.is_visible().unwrap_or(false) {
+            // The crop-out window floats above everything anyway; leave it be.
+            if label == WINDOW_LABEL
+                || label == crate::mini::WINDOW_LABEL
+                || !window.is_visible().unwrap_or(false)
+            {
                 continue;
             }
             with_ns_window(&window, |w| w.orderOut(None));

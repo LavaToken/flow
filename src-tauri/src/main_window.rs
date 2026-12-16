@@ -14,10 +14,12 @@ const MENU_OPEN: &str = "open";
 const MENU_SETTINGS: &str = "settings";
 const MENU_QUIT: &str = "quit";
 
+/// Shows the main window, swapping out the crop-out window if it is up.
 pub fn show<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let Some(window) = app.get_webview_window(WINDOW_LABEL) else {
         return Ok(());
     };
+    crate::mini::hide(app)?;
     window.unminimize()?;
     window.show()?;
     window.set_focus()

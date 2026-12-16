@@ -12,7 +12,20 @@ import {
   setLaunchAtLogin,
   suspendCaptureHotkey,
 } from "./bridge";
+import {
+  notificationStatus,
+  openNotificationSettings,
+  requestNotifications,
+  sendTestNotification,
+} from "../notifications/bridge";
 import { SettingsView, type SettingsSnapshot } from "./SettingsView";
+
+const notifications = {
+  status: notificationStatus,
+  request: requestNotifications,
+  openSettings: openNotificationSettings,
+  sendTest: sendTestNotification,
+};
 
 async function load(): Promise<SettingsSnapshot> {
   const [llmEnv, hotkey, login] = await Promise.all([
@@ -50,6 +63,7 @@ export default function SettingsApp() {
       listModels={listModels}
       appleAvailability={appleAvailability}
       openAppleSettings={openAppleIntelligenceSettings}
+      notifications={notifications}
     />
   );
 }
