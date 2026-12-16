@@ -8,8 +8,8 @@ const LA = "America/Los_Angeles";
 function note(overrides: Partial<Note> = {}): Note {
   return {
     id: "n1",
-    raw_text: "call scott fri 3:30",
-    title: "Call Scott",
+    raw_text: "call jordan fri 3:30",
+    title: "Call Jordan",
     domain: "career",
     due: null,
     due_confidence: "none",
@@ -28,7 +28,7 @@ describe("draftFromNote", () => {
   it("shows an exact due as date and time in the user's zone", () => {
     const n = note({ due: "2026-12-18T23:30:00.000Z", due_confidence: "exact" });
     expect(draftFromNote(n, LA)).toEqual({
-      title: "Call Scott",
+      title: "Call Jordan",
       date: "2026-12-18",
       time: "15:30",
       domain: "career",
@@ -46,7 +46,7 @@ describe("draftFromNote", () => {
       due_confidence: "fuzzy",
     });
     expect(draftFromNote(n, LA)).toEqual({
-      title: "call scott fri 3:30",
+      title: "call jordan fri 3:30",
       date: "2026-12-18",
       time: "",
       domain: "",
@@ -89,8 +89,8 @@ describe("detailsToSave", () => {
     const draft = draftFromNote(n, LA);
     expect(detailsToSave(n, draft, LA)).toEqual({});
     expect(isDirty(n, draft, LA)).toBe(false);
-    expect(detailsToSave(n, { ...draft, title: " Call Scott back ", domain: "" }, LA)).toEqual({
-      title: "Call Scott back",
+    expect(detailsToSave(n, { ...draft, title: " Call Jordan back ", domain: "" }, LA)).toEqual({
+      title: "Call Jordan back",
       domain: null,
     });
     expect(detailsToSave(n, { ...draft, time: "08:00" }, LA)).toEqual({

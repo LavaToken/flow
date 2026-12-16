@@ -9,7 +9,7 @@ const NOW = new Date("2026-12-10T20:00:00Z");
 describe("extractDue", () => {
   it.each([
     // [text, due (UTC), confidence, matched]
-    ["email Prof Lee about extension, due fri", "2026-12-11T17:00:00.000Z", "fuzzy", "fri"],
+    ["email Prof Okafor about extension, due fri", "2026-12-11T17:00:00.000Z", "fuzzy", "fri"],
     ["call mom tomorrow at 3pm", "2026-12-11T23:00:00.000Z", "exact", "tomorrow at 3pm"],
     ["dentist dec 20", "2026-12-20T17:00:00.000Z", "fuzzy", "dec 20"],
     ["submit report by monday 5pm", "2026-12-15T01:00:00.000Z", "exact", "monday 5pm"],
@@ -86,8 +86,8 @@ describe("extractDue with a meridiem hint", () => {
   const due = (text: string, now: Date, m?: "am" | "pm") => extractDue(text, now, LA, m).due;
 
   it("moves an am/pm-less time to pm on the date chrono chose", () => {
-    expect(due("call scott tomorrow 3:30", EVENING)).toBe("2026-12-13T11:30:00.000Z");
-    expect(due("call scott tomorrow 3:30", EVENING, "pm")).toBe("2026-12-13T23:30:00.000Z");
+    expect(due("call jordan tomorrow 3:30", EVENING)).toBe("2026-12-13T11:30:00.000Z");
+    expect(due("call jordan tomorrow 3:30", EVENING, "pm")).toBe("2026-12-13T23:30:00.000Z");
   });
 
   it("uses today when the pm time is still ahead and no date was written", () => {
@@ -97,7 +97,7 @@ describe("extractDue with a meridiem hint", () => {
 
   it("keeps a written weekday or date", () => {
     // Thursday morning: "friday at 7" must stay on Friday, not today at 7pm.
-    expect(due("dinner with alex friday at 7", MORNING, "pm")).toBe("2026-12-12T03:00:00.000Z");
+    expect(due("dinner with taylor friday at 7", MORNING, "pm")).toBe("2026-12-12T03:00:00.000Z");
     expect(due("dinner dec 20 at 7", MORNING, "pm")).toBe("2026-12-21T03:00:00.000Z");
   });
 

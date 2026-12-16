@@ -7,7 +7,7 @@ import { LLM_OUTPUT_JSON_SCHEMA } from "./schema";
 const request: CompletionRequest = {
   messages: [
     { role: "system", content: "SYSTEM PROMPT" },
-    { role: "user", content: "email Prof Lee" },
+    { role: "user", content: "email Prof Okafor" },
   ],
   schema: LLM_OUTPUT_JSON_SCHEMA,
 };
@@ -18,7 +18,7 @@ function message(overrides: Record<string, unknown> = {}) {
     type: "message",
     role: "assistant",
     model: "claude-opus-5-5",
-    content: [{ type: "text", text: '{"title":"Email Prof Lee","domain":"school"}' }],
+    content: [{ type: "text", text: '{"title":"Email Prof Okafor","domain":"school"}' }],
     stop_reason: "end_turn",
     stop_details: null,
     usage: { input_tokens: 10, output_tokens: 5 },
@@ -61,7 +61,7 @@ describe("Anthropic provider", () => {
   it("sends a structured-output Messages request and returns the JSON text", async () => {
     const f = fakeFetch(json(message()));
     await expect(provider(f.fn).complete(request)).resolves.toBe(
-      '{"title":"Email Prof Lee","domain":"school"}',
+      '{"title":"Email Prof Okafor","domain":"school"}',
     );
 
     const { url, headers, body } = f.call();
@@ -72,7 +72,7 @@ describe("Anthropic provider", () => {
     expect(body).toMatchObject({
       model: "claude-opus-5-5",
       system: "SYSTEM PROMPT",
-      messages: [{ role: "user", content: "email Prof Lee" }],
+      messages: [{ role: "user", content: "email Prof Okafor" }],
       output_config: {
         effort: "low",
         format: { type: "json_schema", schema: LLM_OUTPUT_JSON_SCHEMA.schema },
@@ -94,7 +94,7 @@ describe("Anthropic provider", () => {
       ],
     });
     expect(f.call().body.messages).toEqual([
-      { role: "user", content: "email Prof Lee" },
+      { role: "user", content: "email Prof Okafor" },
       { role: "assistant", content: "oops" },
       { role: "user", content: "try again" },
     ]);

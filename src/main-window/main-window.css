@@ -6,12 +6,15 @@
   /* Urgency colours: Apple's system orange and red; low stays neutral. */
   --urgency-2: #ff9500;
   --urgency-3: #ff3b30;
+  /* Due today: a yellow dark enough to read on a light background. */
+  --due-today: #b88a00;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
     --urgency-2: #ff9f0a;
     --urgency-3: #ff453a;
+    --due-today: #ffd60a;
   }
 }
 
@@ -92,6 +95,17 @@ html[data-window="main"] body {
 
 .note-tag {
   color: #d93025;
+  opacity: 1;
+}
+
+/* Overdue in red and due today in yellow, as in the crop-out window. */
+.note-due.is-overdue {
+  color: var(--urgency-3);
+  opacity: 1;
+}
+
+.note-due.is-today {
+  color: var(--due-today);
   opacity: 1;
 }
 

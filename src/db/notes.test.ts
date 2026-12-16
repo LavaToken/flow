@@ -65,14 +65,14 @@ describe("migrations", () => {
 describe("notes.create", () => {
   it("saves raw text as an open, pending, un-enriched note", async () => {
     const now = new Date("2026-12-11T17:30:00.000Z");
-    const note = await notes.create("email Prof Lee about extension, due fri", {
+    const note = await notes.create("email Prof Okafor about extension, due fri", {
       id: "n1",
       now,
     });
 
     expect(note).toEqual({
       id: "n1",
-      raw_text: "email Prof Lee about extension, due fri",
+      raw_text: "email Prof Okafor about extension, due fri",
       title: null,
       domain: null,
       due: null,
@@ -147,7 +147,7 @@ describe("notes.list", () => {
 });
 
 const PARSED: ParsedNote = {
-  title: "Email Prof Lee about extension",
+  title: "Email Prof Okafor about extension",
   domain: "school",
   due: "2026-12-11T17:00:00.000Z",
   due_confidence: "fuzzy",
@@ -173,7 +173,7 @@ describe("notes.listUnenriched", () => {
 
 describe("notes.completeEnrichment", () => {
   it("writes the parsed fields and marks the note done, keeping raw_text", async () => {
-    const created = await notes.create("email Prof Lee about extension, due fri", { id: "n1" });
+    const created = await notes.create("email Prof Okafor about extension, due fri", { id: "n1" });
     await notes.completeEnrichment("n1", PARSED);
 
     expect(await notes.get("n1")).toEqual({
@@ -243,12 +243,12 @@ describe("notes.setStatus", () => {
 
 describe("notes.setTitle", () => {
   it("sets a trimmed title and leaves raw_text and everything else alone", async () => {
-    await notes.create("call scott tmrw 3:30", { id: "n1" });
+    await notes.create("call jordan tmrw 3:30", { id: "n1" });
     await notes.completeEnrichment("n1", PARSED);
     const before = await notes.get("n1");
 
-    await notes.setTitle("n1", "  Call Scott about the offer  ");
-    expect(await notes.get("n1")).toEqual({ ...before, title: "Call Scott about the offer" });
+    await notes.setTitle("n1", "  Call Jordan about the offer  ");
+    expect(await notes.get("n1")).toEqual({ ...before, title: "Call Jordan about the offer" });
   });
 
   it("rejects a blank title", async () => {
@@ -258,7 +258,7 @@ describe("notes.setTitle", () => {
   });
 
   it("keeps a title set before enrichment finishes", async () => {
-    await notes.create("call scott", { id: "n1" });
+    await notes.create("call jordan", { id: "n1" });
     await notes.setTitle("n1", "My title");
     await notes.completeEnrichment("n1", PARSED);
     expect(await notes.get("n1")).toMatchObject({
@@ -271,18 +271,18 @@ describe("notes.setTitle", () => {
 
 describe("notes.setDetails", () => {
   it("writes title, domain and an exact due in one go, leaving raw_text alone", async () => {
-    const created = await notes.create("call scott tmrw 3:30", { id: "n1" });
+    const created = await notes.create("call jordan tmrw 3:30", { id: "n1" });
     await notes.completeEnrichment("n1", PARSED);
     const before = await notes.get("n1");
 
     await notes.setDetails("n1", {
-      title: "  Call Scott  ",
+      title: "  Call Jordan  ",
       domain: "career",
       due: { due: "2026-12-18T23:30:00.000Z", due_confidence: "exact" },
     });
     expect(await notes.get("n1")).toEqual({
       ...before,
-      title: "Call Scott",
+      title: "Call Jordan",
       domain: "career",
       due: "2026-12-18T23:30:00.000Z",
       due_confidence: "exact",
@@ -291,7 +291,7 @@ describe("notes.setDetails", () => {
   });
 
   it("touches only the fields it is given", async () => {
-    await notes.create("call scott", { id: "n1" });
+    await notes.create("call jordan", { id: "n1" });
     await notes.completeEnrichment("n1", PARSED);
     const before = await notes.get("n1");
 
@@ -340,7 +340,7 @@ describe("notes.setDetails", () => {
   });
 
   it("sets and clears urgency, and enrichment leaves it alone", async () => {
-    await notes.create("call scott fri", { id: "n1" });
+    await notes.create("call jordan fri", { id: "n1" });
     await notes.setDetails("n1", { urgency: 3 });
     expect((await notes.get("n1"))?.urgency).toBe(3);
     await notes.completeEnrichment("n1", PARSED);
@@ -371,7 +371,7 @@ describe("notes.setDetails", () => {
   });
 
   it("keeps a domain and due set before enrichment finishes", async () => {
-    await notes.create("call scott fri", { id: "n1" });
+    await notes.create("call jordan fri", { id: "n1" });
     await notes.setDetails("n1", {
       domain: "personal",
       due: { due: "2026-12-19T01:00:00.000Z", due_confidence: "exact" },
@@ -543,10 +543,10 @@ describe("snooze", () => {
 
 describe("title undo", () => {
   it("clears a title so the note shows what was typed", async () => {
-    await notes.create("call scott", { id: "n1" });
-    await notes.setDetails("n1", { title: "Call Scott" });
+    await notes.create("call jordan", { id: "n1" });
+    await notes.setDetails("n1", { title: "Call Jordan" });
     await notes.setDetails("n1", { title: null });
-    expect(await notes.get("n1")).toMatchObject({ title: null, raw_text: "call scott" });
+    expect(await notes.get("n1")).toMatchObject({ title: null, raw_text: "call jordan" });
   });
 });
 

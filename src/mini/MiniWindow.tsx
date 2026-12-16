@@ -3,7 +3,7 @@ import type { Note, NoteStatus } from "../domain/note";
 import { nextDueChange, rankNotes } from "../domain/relevance";
 import { formatSnooze, snoozedUntil, snoozeUntil } from "../domain/snooze";
 import { DoneControl } from "../main-window/DoneControl";
-import { formatDue, noteLabel } from "../main-window/groups";
+import { dueLabel, noteLabel } from "../main-window/groups";
 import { LEAVE_MS, prefersReducedMotion } from "../main-window/motion";
 import { UrgencyMark } from "../main-window/UrgencyMark";
 import "../main-window/main-window.css";
@@ -198,13 +198,9 @@ export function MiniWindow({
         <ul key={shownCount} className="mini-list" aria-label="Most relevant notes">
           {shown.map((note) => {
             const state = ticked.get(note.id);
-            const due = formatDue(note, tz);
-            const overdue =
-              note.due !== null && due !== null && Date.parse(note.due) <= now.getTime();
+            const due = dueLabel(note, now, tz);
             const until = snoozedUntil(note, now);
-            const when = until
-              ? `Snoozed · ${formatSnooze(until, now, tz)}`
-              : due && (overdue ? `Overdue · ${due}` : due);
+            const when = until ? `Snoozed · ${formatSnooze(until, now, tz)}` : due?.text;
             return (
               <li
                 key={note.id}
@@ -220,7 +216,7 @@ export function MiniWindow({
                     {noteLabel(note)}
                   </span>
                   {(when || note.urgency !== null) && (
-                    <span className={`mini-meta${overdue && !until ? " is-overdue" : ""}`}>
+                    <span className={`mini-meta${due?.state && !until ? ` is-${due.state}` : ""}`}>
                       <UrgencyMark urgency={note.urgency} />
                       {when && <span>{when}</span>}
                     </span>

@@ -1,3 +1,4 @@
+import { dueState, type DueState } from "../domain/due";
 import { DOMAINS, type Domain, type Note } from "../domain/note";
 
 export type GroupKey = "unsorted" | Domain;
@@ -68,4 +69,31 @@ export function formatDue(note: Note, tz: string, locale?: string): string | nul
     ...(note.due_confidence === "exact" ? { hour: "numeric", minute: "2-digit" } : {}),
   };
   return new Intl.DateTimeFormat(locale, options).format(new Date(note.due));
+}
+
+/**
+ * The due label with where it stands at `now`: "Overdue · Tue, Dec 15",
+ * "Today · 3:30 PM", "Today" (a day without a time), or the plain date.
+ * Null when there is no due date.
+ */
+export function dueLabel(
+  note: Note,
+  now: Date,
+  tz: string,
+  locale?: string,
+): { text: string; state: DueState } | null {
+  const date = formatDue(note, tz, locale);
+  if (date === null || note.due === null) return null;
+  const state = dueState(note, now, tz);
+  if (state === "overdue") return { text: `Overdue · ${date}`, state };
+  if (state === "today") {
+    if (note.due_confidence !== "exact") return { text: "Today", state };
+    const time = new Intl.DateTimeFormat(locale, {
+      timeZone: tz,
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(new Date(note.due));
+    return { text: `Today · ${time}`, state };
+  }
+  return { text: date, state };
 }

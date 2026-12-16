@@ -98,6 +98,14 @@ describe("MiniWindow", () => {
     expect(screen.getByRole("img", { name: "High urgency" })).toBeInTheDocument();
   });
 
+  it("shows a day without a time as Today in yellow, not overdue", async () => {
+    // NOW is 10:00 in Los Angeles; the day was stored at 9:00.
+    setup([note("a", { due: inHours(-1), due_confidence: "fuzzy" })]);
+    const label = await screen.findByText("Today");
+    expect(label.closest(".mini-meta")).toHaveClass("is-today");
+    expect(screen.queryByText(/^Overdue/)).not.toBeInTheDocument();
+  });
+
   it("shows an empty state", async () => {
     setup([note("a", { status: "done" })]);
     expect(await screen.findByText("All clear.")).toBeInTheDocument();

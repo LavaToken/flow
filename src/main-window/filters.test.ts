@@ -32,9 +32,12 @@ const due = (iso: string, confidence: "exact" | "fuzzy" = "exact") => ({
 
 describe("matchesQuery", () => {
   it("matches every word in the title or the raw text, ignoring case", () => {
-    const n = note("a", { title: "Email Prof Lee", raw_text: "email prof lee about extension" });
+    const n = note("a", {
+      title: "Email Prof Okafor",
+      raw_text: "email prof okafor about extension",
+    });
     expect(matchesQuery(n, "")).toBe(true);
-    expect(matchesQuery(n, "  lee  ")).toBe(true);
+    expect(matchesQuery(n, "  okafor  ")).toBe(true);
     expect(matchesQuery(n, "PROF extension")).toBe(true);
     expect(matchesQuery(n, "prof stripe")).toBe(false);
   });

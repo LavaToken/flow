@@ -78,17 +78,17 @@ describe("createAppleProvider", () => {
 
   it("drives parse_note end to end with the app's bridge", async () => {
     const respond = vi.fn<(request: AppleRequest) => Promise<string>>(async () =>
-      JSON.stringify({ title: "Call Scott", domain: "career", meridiem: "pm" }),
+      JSON.stringify({ title: "Call Jordan", domain: "career", meridiem: "pm" }),
     );
     const parseNote = createParseNote(
       createProvider({ provider: "apple" }, { appleRespond: respond }),
     );
     const result = await parseNote(
-      "call scott at 3:30 tomorrow",
+      "call jordan at 3:30 tomorrow",
       new Date("2026-12-15T10:00:00Z"),
       "UTC",
     );
-    expect(result).toMatchObject({ ok: true, note: { title: "Call Scott", domain: "career" } });
+    expect(result).toMatchObject({ ok: true, note: { title: "Call Jordan", domain: "career" } });
     expect(respond.mock.calls[0]?.[0].instructions).toBe(SYSTEM_PROMPT);
     expect(respond.mock.calls[0]?.[0].schema).toMatchObject({
       required: ["title", "domain", "meridiem"],

@@ -150,6 +150,11 @@ html[data-platform="mac"] .mini {
   opacity: 1;
 }
 
+.mini-meta.is-today {
+  color: var(--due-today);
+  opacity: 1;
+}
+
 .mini-empty,
 .mini-error {
   margin: 10px 8px 4px;

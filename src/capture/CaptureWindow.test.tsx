@@ -29,8 +29,8 @@ describe("CaptureWindow", () => {
 
   it("Enter saves the trimmed text, clears the box, then hides", async () => {
     const { save, hide, input } = setup();
-    await userEvent.type(input, "  email Prof Lee {Enter}");
-    expect(save).toHaveBeenCalledWith("email Prof Lee");
+    await userEvent.type(input, "  email Prof Okafor {Enter}");
+    expect(save).toHaveBeenCalledWith("email Prof Okafor");
     await waitFor(() => expect(hide).toHaveBeenCalledOnce());
     expect(input).toHaveValue("");
   });

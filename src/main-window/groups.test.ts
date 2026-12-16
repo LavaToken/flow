@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { Note } from "../domain/note";
-import { formatDue, groupNotes, noteLabel } from "./groups";
+import { dueLabel, formatDue, groupNotes, noteLabel } from "./groups";
 
 let seq = 0;
 function note(overrides: Partial<Note> = {}): Note {
@@ -81,5 +81,40 @@ describe("formatDue", () => {
 
   it("returns null without a due date", () => {
     expect(formatDue(note(), tz, "en-US")).toBeNull();
+  });
+});
+
+describe("dueLabel", () => {
+  const LA = "America/Los_Angeles";
+  // Wed Dec 16 2026, 11:00 in Los Angeles (after the 9:00 a dateless day is stored at).
+  const NOW = new Date("2026-12-16T19:00:00.000Z");
+  const label = (due: string, due_confidence: "exact" | "fuzzy") =>
+    dueLabel(note({ due, due_confidence }), NOW, LA, "en-US");
+
+  it("calls a day without a time due today, all day", () => {
+    expect(label("2026-12-16T17:00:00.000Z", "fuzzy")).toEqual({ text: "Today", state: "today" });
+  });
+
+  it("shows today's set time, and overdue once it passed", () => {
+    expect(label("2026-12-16T23:30:00.000Z", "exact")).toEqual({
+      text: "Today · 3:30 PM",
+      state: "today",
+    });
+    expect(label("2026-12-16T18:00:00.000Z", "exact")).toEqual({
+      text: "Overdue · Wed, Dec 16, 10:00 AM",
+      state: "overdue",
+    });
+  });
+
+  it("is overdue from the next day, and plain for later dates", () => {
+    expect(label("2026-12-15T17:00:00.000Z", "fuzzy")).toEqual({
+      text: "Overdue · Tue, Dec 15",
+      state: "overdue",
+    });
+    expect(label("2026-12-18T17:00:00.000Z", "fuzzy")).toEqual({
+      text: "Fri, Dec 18",
+      state: null,
+    });
+    expect(dueLabel(note(), NOW, LA)).toBeNull();
   });
 });

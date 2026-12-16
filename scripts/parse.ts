@@ -1,7 +1,7 @@
 /**
  * Try parse_note against a real endpoint:
  *
- *   npm run parse -- "email Prof Lee about extension, due fri"
+ *   npm run parse -- "email Prof Okafor about extension, due fri"
  *   npm run parse -- "call mom tomorrow 3pm" --tz America/New_York --now 2026-12-10T12:00:00Z
  *
  * Settings come from FLOW_LLM_* environment variables or a `.env.local` file

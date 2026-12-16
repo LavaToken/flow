@@ -6,7 +6,7 @@ and sorting them out later.
 ## Product
 
 1. A **global hotkey** opens a tiny text box from anywhere.
-2. The user types a free-form note (e.g. `email Prof Lee about extension, due fri`) and
+2. The user types a free-form note (e.g. `email Prof Okafor about extension, due fri`) and
    presses **Enter**. The note saves instantly and the box disappears.
 3. A **background enrichment pass** extracts structured fields from the raw text.
 4. An **expanded view** lists all notes grouped by domain.

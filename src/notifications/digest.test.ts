@@ -36,14 +36,14 @@ describe("digestFor", () => {
   it("counts overdue and due-today notes and names the most relevant", () => {
     const notes = [
       note("late", { title: "Lab report", ...exact("2026-12-17T07:00:00.000Z") }),
-      note("noon", { title: "Call Scott", ...exact("2026-12-17T20:00:00.000Z") }),
+      note("noon", { title: "Call Jordan", ...exact("2026-12-17T20:00:00.000Z") }),
       note("eve", { title: "Gym", ...exact("2026-12-18T03:00:00.000Z") }),
       note("fri", { title: "Essay", ...exact("2026-12-18T20:00:00.000Z") }),
       note("x", { title: "Done", status: "done", ...exact("2026-12-17T20:00:00.000Z") }),
     ];
     expect(digestFor(notes, AT, LA)).toEqual({
       title: "Today: 1 overdue, 2 due today",
-      body: "Lab report · Call Scott · Gym",
+      body: "Lab report · Call Jordan · Gym",
     });
   });
 

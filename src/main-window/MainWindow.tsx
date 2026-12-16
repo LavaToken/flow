@@ -25,7 +25,7 @@ import {
 import { ARCHIVE_DELAY_MS, archivedNotes } from "./archive";
 import { ArchiveView } from "./ArchiveView";
 import { filterCounts, filterNotes, type QuickFilter } from "./filters";
-import { formatDue, groupNotes, isUnsorted, noteLabel } from "./groups";
+import { dueLabel, groupNotes, isUnsorted, noteLabel } from "./groups";
 import { LEAVE_MS, prefersReducedMotion, usePresence } from "./motion";
 import { NewNote } from "./NewNote";
 import { DoneControl } from "./DoneControl";
@@ -758,7 +758,7 @@ export function MainWindow({
                   key={note.id}
                   note={note}
                   leaving={lingering.get(note.id) === "leaving"}
-                  due={formatDue(note, tz)}
+                  due={dueLabel(note, new Date(), tz)}
                   selected={note.id === selectedId}
                   draft={draft?.id === note.id ? draft.values : null}
                   tz={tz}
@@ -860,7 +860,7 @@ interface NoteRowProps {
   note: Note;
   /** Sliding out of the list into the archive. */
   leaving: boolean;
-  due: string | null;
+  due: ReturnType<typeof dueLabel>;
   selected: boolean;
   /** The editor's values while this note is selected. */
   draft: DetailsDraft | null;
@@ -972,7 +972,9 @@ function NoteRow({
           </svg>
         )}
         {snoozedLabel && <span className="note-due note-snoozed">Snoozed · {snoozedLabel}</span>}
-        {due && !snoozedLabel && <span className="note-due">{due}</span>}
+        {due && !snoozedLabel && (
+          <span className={`note-due${due.state ? ` is-${due.state}` : ""}`}>{due.text}</span>
+        )}
       </div>
       {panel.mounted && (
         <NotePanel

@@ -1,5 +1,5 @@
 /**
- * Words that only link a date to the rest of a sentence ("call Sam *at* 3",
+ * Words that only link a date to the rest of a sentence ("call Chris *at* 3",
  * "due fri"). Dropped with the date they introduce.
  */
 const CONNECTORS = new Set([

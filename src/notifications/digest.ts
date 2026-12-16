@@ -1,4 +1,5 @@
 import type { Settings } from "../enrichment/settings";
+import { dueState } from "../domain/due";
 import type { Note } from "../domain/note";
 import { rankNotes } from "../domain/relevance";
 import { snoozedUntil } from "../domain/snooze";
@@ -30,12 +31,6 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** Notes named in the body. */
 const NAMED = 3;
 
-const sameDay = (a: Date, b: Date, tz: string) => {
-  const x = zonedWallClock(a, tz);
-  const y = zonedWallClock(b, tz);
-  return x.year === y.year && x.month === y.month && x.day === y.day;
-};
-
 /**
  * What the digest sent at `at` says: open notes overdue by then and those due
  * later that day (in `tz`), most relevant named first. Snoozed notes wait for
@@ -51,10 +46,9 @@ export function digestFor(
   for (const note of notes) {
     if (note.status !== "open" || note.due === null || note.due_confidence === "none") continue;
     if (snoozedUntil(note, at)) continue;
-    const due = new Date(note.due);
-    if (Number.isNaN(due.getTime())) continue;
-    if (due < at) overdue.push(note);
-    else if (sameDay(due, at, tz)) today.push(note);
+    const state = dueState(note, at, tz);
+    if (state === "overdue") overdue.push(note);
+    else if (state === "today") today.push(note);
   }
   const total = overdue.length + today.length;
   if (total === 0) return null;

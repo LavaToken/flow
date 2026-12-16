@@ -1,3 +1,4 @@
+import { dueState } from "../domain/due";
 import type { Note } from "../domain/note";
 import { zonedWallClock } from "../domain/time";
 import { isUnsorted } from "./groups";
@@ -34,8 +35,8 @@ function dueOf(note: Note): Date | null {
 }
 
 /**
- * Whether `note` passes `filter` at `now` in `tz`. Overdue: the due time has
- * passed. Today: due on today's date (earlier today included). This week: due
+ * Whether `note` passes `filter` at `now` in `tz`. Overdue: a set time has
+ * passed, or a day without a time has ended (see dueState). Today: due on today's date (earlier today included). This week: due
  * today or in the next six days, or overdue.
  */
 export function matchesFilter(note: Note, filter: QuickFilter, now: Date, tz: string): boolean {
@@ -47,7 +48,7 @@ export function matchesFilter(note: Note, filter: QuickFilter, now: Date, tz: st
     default: {
       const due = dueOf(note);
       if (!due) return false;
-      if (filter === "overdue") return due.getTime() < now.getTime();
+      if (filter === "overdue") return dueState(note, now, tz) === "overdue";
       const days = dayOffset(due, now, tz);
       if (filter === "today") return days === 0;
       return days <= 6;

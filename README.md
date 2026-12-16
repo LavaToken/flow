@@ -1,7 +1,7 @@
 # flow
 
 A local-first desktop app for catching thoughts the moment you have them and sorting them
-out later. Press a hotkey from anywhere, type `email Prof Lee about extension, due fri`,
+out later. Press a hotkey from anywhere, type `email Prof Okafor about extension, due fri`,
 hit Enter. flow saves exactly what you typed at once, then works out a title, a domain
 (school, career, personal, other) and a due date in the background.
 
@@ -83,13 +83,14 @@ provider. For Claude, set `FLOW_LLM_PROVIDER=anthropic` and sign in with `ant au
 (or set `ANTHROPIC_API_KEY`). Then:
 
 ```sh
-npm run parse -- "email Prof Lee about extension, due fri"
+npm run parse -- "email Prof Okafor about extension, due fri"
 ```
 
 `npm run eval` scores the parser on the labelled notes in `evals/notes.jsonl` with the
 same provider settings.
 
 ## AI Disclosure
+
 - Built in coordination with Claude Code
 
 ## License

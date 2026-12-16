@@ -56,10 +56,10 @@ describe("parseEvalCases", () => {
 
 describe("titleF1", () => {
   it("ignores case and punctuation", () => {
-    expect(tokenize("Email Prof. Lee, re: extension")).toEqual([
+    expect(tokenize("Email Prof. Okafor, re: extension")).toEqual([
       "email",
       "prof",
-      "lee",
+      "okafor",
       "re",
       "extension",
     ]);

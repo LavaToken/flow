@@ -95,7 +95,7 @@ describe("MainWindow", () => {
       }),
       note("c", { domain: null, title: null, enrichment_status: "failed", raw_text: "asdf" }),
       note("d", {
-        title: "Email Prof Lee",
+        title: "Email Prof Okafor",
         due: "2026-12-18T17:00:00.000Z",
         due_confidence: "fuzzy",
       }),
@@ -147,31 +147,29 @@ describe("MainWindow", () => {
     const user = userEvent.setup();
     setup([
       note("a", {
-        title: "Call Scott",
-        raw_text: "call scott fri 3:30",
+        title: "Call Jordan",
+        raw_text: "call jordan fri 3:30",
         domain: "career",
-        due: "2026-12-18T23:30:00.000Z",
+        due: "2099-12-18T23:30:00.000Z",
         due_confidence: "exact",
       }),
-      note("b", { title: "Second", due: "2026-12-16T18:00:00.000Z", due_confidence: "fuzzy" }),
+      note("b", { title: "Second", due: "2099-12-16T18:00:00.000Z", due_confidence: "fuzzy" }),
     ]);
-    await screen.findByText("Call Scott");
-    await user.click(screen.getByText("Fri, Dec 18, 3:30 PM"));
+    await screen.findByText("Call Jordan");
+    await user.click(screen.getByText(/Dec 18, 3:30 PM/));
 
-    expect(selected()).toHaveTextContent("Call Scott");
+    expect(selected()).toHaveTextContent("Call Jordan");
     const panel = within(editor() as HTMLElement);
-    expect(panel.getByLabelText("Date")).toHaveValue("2026-12-18");
+    expect(panel.getByLabelText("Date")).toHaveValue("2099-12-18");
     expect(panel.getByLabelText("Time")).toHaveValue("15:30");
     expect(panel.getByLabelText("Domain")).toHaveValue("career");
     // The title and the captured text are not shown again in the details.
     expect(panel.queryByRole("textbox")).not.toBeInTheDocument();
-    expect(editor()).not.toHaveTextContent(/Call Scott|call scott/);
+    expect(editor()).not.toHaveTextContent(/Call Jordan|call jordan/);
     expect(screen.queryByLabelText("Title")).not.toBeInTheDocument();
 
     // Moving to another note closes these details and opens that one's.
-    await user.click(
-      screen.getByText("Wed, Dec 16", { exact: false }).closest("li") as HTMLElement,
-    );
+    await user.click(screen.getByText(/Dec 16/).closest("li") as HTMLElement);
     await waitFor(() =>
       expect(screen.getAllByRole("group", { name: "Note details" })).toHaveLength(1),
     );
@@ -223,51 +221,51 @@ describe("MainWindow", () => {
   it("edits the title in place from Enter, keeping the raw text untouched", async () => {
     const user = userEvent.setup();
     const { setDetails, setStatus } = setup([
-      note("a", { title: "Call Scott", raw_text: "call scott 3:30" }),
+      note("a", { title: "Call Jordan", raw_text: "call jordan 3:30" }),
     ]);
-    await screen.findByText("Call Scott");
+    await screen.findByText("Call Jordan");
 
     await user.keyboard("{Enter}");
     const input = await screen.findByLabelText("Title");
-    expect(input).toHaveValue("Call Scott");
+    expect(input).toHaveValue("Call Jordan");
     await waitFor(() => expect(input).toHaveFocus());
     // The caret goes to the end; the text is not all selected.
-    expect(input).toHaveProperty("selectionStart", "Call Scott".length);
-    expect(input).toHaveProperty("selectionEnd", "Call Scott".length);
+    expect(input).toHaveProperty("selectionStart", "Call Jordan".length);
+    expect(input).toHaveProperty("selectionEnd", "Call Jordan".length);
     // In place: the field sits in the row, not in the details below it.
     expect(input.closest(".note-row")).not.toBeNull();
-    expect(screen.queryByText("Call Scott", { selector: ".note-text" })).toBeNull();
+    expect(screen.queryByText("Call Jordan", { selector: ".note-text" })).toBeNull();
 
     // Typing doesn't trigger list shortcuts (x, j, space).
     await user.clear(input);
-    await user.type(input, "Call Scott about the x offer{Enter}");
-    expect(setDetails).toHaveBeenCalledWith("a", { title: "Call Scott about the x offer" });
+    await user.type(input, "Call Jordan about the x offer{Enter}");
+    expect(setDetails).toHaveBeenCalledWith("a", { title: "Call Jordan about the x offer" });
     expect(setStatus).not.toHaveBeenCalled();
     expect(input).not.toBeInTheDocument();
-    const text = await screen.findByText("Call Scott about the x offer", {
+    const text = await screen.findByText("Call Jordan about the x offer", {
       selector: ".note-text",
     });
-    expect(text).toHaveAttribute("title", "call scott 3:30");
-    expect(selected()).toHaveTextContent("Call Scott about the x offer");
+    expect(text).toHaveAttribute("title", "call jordan 3:30");
+    expect(selected()).toHaveTextContent("Call Jordan about the x offer");
   });
 
   it("reverts with Escape and keeps the old title when the field is blank", async () => {
     const user = userEvent.setup();
-    const { setDetails } = setup([note("a", { title: "Call Scott" })]);
-    await screen.findByText("Call Scott");
+    const { setDetails } = setup([note("a", { title: "Call Jordan" })]);
+    await screen.findByText("Call Jordan");
 
     await user.keyboard("e");
     await user.type(await screen.findByLabelText("Title"), " now{Escape}");
     expect(screen.queryByLabelText("Title")).not.toBeInTheDocument();
-    expect(screen.getByText("Call Scott", { selector: ".note-text" })).toBeInTheDocument();
+    expect(screen.getByText("Call Jordan", { selector: ".note-text" })).toBeInTheDocument();
     // The details stay open; a second Escape closes them.
     expect(editor()).toBeInTheDocument();
 
-    await user.click(screen.getByText("Call Scott"));
+    await user.click(screen.getByText("Call Jordan"));
     await user.clear(screen.getByLabelText("Title"));
     await user.keyboard("{Enter}");
     expect(setDetails).not.toHaveBeenCalled();
-    expect(screen.getByText("Call Scott", { selector: ".note-text" })).toBeInTheDocument();
+    expect(screen.getByText("Call Jordan", { selector: ".note-text" })).toBeInTheDocument();
 
     await user.keyboard("{Escape}");
     await waitFor(() => expect(editor()).not.toBeInTheDocument());
@@ -290,9 +288,9 @@ describe("MainWindow", () => {
 
   it("saves a date and time as an exact instant in the user's zone, and clears it", async () => {
     const user = userEvent.setup();
-    const { setDetails, current } = setup([note("a", { title: "Call Scott" })]);
-    await screen.findByText("Call Scott");
-    await user.click(row("Call Scott") as HTMLElement);
+    const { setDetails, current } = setup([note("a", { title: "Call Jordan" })]);
+    await screen.findByText("Call Jordan");
+    await user.click(row("Call Jordan") as HTMLElement);
     const panel = within(editor() as HTMLElement);
     // No time until there is a date.
     expect(panel.queryByLabelText("Time")).not.toBeInTheDocument();
@@ -419,6 +417,12 @@ describe("MainWindow", () => {
     await user.selectOptions(screen.getByLabelText("Snooze"), "Wake now");
     expect(setDetails).toHaveBeenLastCalledWith("a", { snoozed_until: null });
     await waitFor(() => expect(screen.queryByText(/^Snoozed · /)).not.toBeInTheDocument());
+  });
+
+  it("marks overdue notes in red", async () => {
+    const due = new Date(Date.now() - 2 * 86_400_000).toISOString();
+    setup([note("a", { title: "Late", due, due_confidence: "fuzzy" })]);
+    expect(await screen.findByText(/^Overdue · /)).toHaveClass("note-due", "is-overdue");
   });
 
   it("has no crop-out button without cropOut", async () => {
@@ -736,8 +740,8 @@ describe("MainWindow", () => {
       setup([note("a", { title: "First" })], { addNote });
       const field = await screen.findByRole("textbox", { name: "New note" });
 
-      await user.type(field, "  ask kristen how much money I owe  {Enter}");
-      expect(addNote).toHaveBeenCalledWith("ask kristen how much money I owe");
+      await user.type(field, "  ask maya how much money I owe  {Enter}");
+      expect(addNote).toHaveBeenCalledWith("ask maya how much money I owe");
       expect(field).toHaveValue("");
 
       await user.type(field, "   {Enter}");

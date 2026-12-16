@@ -44,7 +44,7 @@ describe("detectRecurrence", () => {
     "daily journal prompt",
     "run every other day",
     "every 2 weeks call grandma",
-    "email Prof Lee about extension, due fri",
+    "email Prof Okafor about extension, due fri",
   ])("finds no rule in %j", (text) => {
     expect(detectRecurrence(text)).toBeNull();
   });

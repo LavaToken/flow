@@ -8,7 +8,7 @@ import { LLM_OUTPUT_JSON_SCHEMA, LlmOutputSchema, TITLE_MAX_LENGTH } from "./sch
 
 const NOW = new Date("2026-12-10T20:00:00Z"); // Thu, 12:00 PST
 const TZ = "America/Los_Angeles";
-const NOTE = "email Prof Lee about extension, due fri";
+const NOTE = "email Prof Okafor about extension, due fri";
 
 /** A provider that returns the given replies in order (or throws them if they're Errors). */
 function scripted(...replies: (string | Error)[]) {
@@ -24,7 +24,7 @@ function scripted(...replies: (string | Error)[]) {
   return { provider, calls };
 }
 
-const good = JSON.stringify({ title: "Email Prof Lee about extension", domain: "school" });
+const good = JSON.stringify({ title: "Email Prof Okafor about extension", domain: "school" });
 
 describe("parseNote", () => {
   it("combines the LLM's title/domain with chrono's date", async () => {
@@ -34,7 +34,7 @@ describe("parseNote", () => {
     expect(result).toEqual({
       ok: true,
       note: {
-        title: "Email Prof Lee about extension",
+        title: "Email Prof Okafor about extension",
         domain: "school",
         due: "2026-12-11T17:00:00.000Z",
         due_confidence: "fuzzy",
@@ -73,12 +73,12 @@ describe("parseNote", () => {
 
   it("takes the note's date back out of a title that kept it", async () => {
     const reply = JSON.stringify({
-      title: "Call Scott Nichols tomorrow at 3:30",
+      title: "Call Jordan Reyes tomorrow at 3:30",
       domain: "career",
     });
     const { provider } = scripted(reply);
-    const result = await createParseNote(provider)("call scott nichols tomorrow 3:30", NOW, TZ);
-    expect(result.ok && result.note.title).toBe("Call Scott Nichols");
+    const result = await createParseNote(provider)("call jordan reyes tomorrow 3:30", NOW, TZ);
+    expect(result.ok && result.note.title).toBe("Call Jordan Reyes");
   });
 
   it("accepts JSON wrapped in a code fence", async () => {
@@ -93,7 +93,10 @@ describe("parseNote", () => {
   });
 
   it("retries once with the validation problem, then succeeds", async () => {
-    const { provider, calls } = scripted('{"title": "Email Prof Lee", "domain": "homework"}', good);
+    const { provider, calls } = scripted(
+      '{"title": "Email Prof Okafor", "domain": "homework"}',
+      good,
+    );
     const result = await createParseNote(provider)(NOTE, NOW, TZ);
 
     expect(result.ok).toBe(true);
@@ -101,7 +104,7 @@ describe("parseNote", () => {
     const retry = calls[1]?.messages ?? [];
     expect(retry.at(-2)).toEqual({
       role: "assistant",
-      content: '{"title": "Email Prof Lee", "domain": "homework"}',
+      content: '{"title": "Email Prof Okafor", "domain": "homework"}',
     });
     expect(retry.at(-1)?.content).toMatch(/domain/);
   });
@@ -164,9 +167,9 @@ describe("parseNote", () => {
 describe("LLM output schema", () => {
   it("applies the model's meridiem hint to a time written without am/pm", async () => {
     const reply = (meridiem?: string) =>
-      JSON.stringify({ title: "Call Scott", domain: "career", ...(meridiem ? { meridiem } : {}) });
+      JSON.stringify({ title: "Call Jordan", domain: "career", ...(meridiem ? { meridiem } : {}) });
     const parse = (r: string) =>
-      createParseNote(scripted(r).provider)("call scott at 3:30", NOW, TZ);
+      createParseNote(scripted(r).provider)("call jordan at 3:30", NOW, TZ);
 
     expect(await parse(reply("pm"))).toMatchObject({
       ok: true,
@@ -177,8 +180,12 @@ describe("LLM output schema", () => {
   });
 
   it("ignores the hint when the note says am or pm", async () => {
-    const reply = JSON.stringify({ title: "Call Scott", domain: "career", meridiem: "pm" });
-    const result = await createParseNote(scripted(reply).provider)("call scott at 9:30am", NOW, TZ);
+    const reply = JSON.stringify({ title: "Call Jordan", domain: "career", meridiem: "pm" });
+    const result = await createParseNote(scripted(reply).provider)(
+      "call jordan at 9:30am",
+      NOW,
+      TZ,
+    );
     expect(result).toMatchObject({ note: { due: "2026-12-11T17:30:00.000Z" } });
   });
 
