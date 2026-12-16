@@ -675,15 +675,16 @@ describe("MainWindow", () => {
   });
 
   describe("undo", () => {
-    it("takes back a tick from the toast", async () => {
+    it("shows no toast for a tick, but Cmd+Z takes it back", async () => {
       const user = userEvent.setup();
       const { setStatus } = setup([note("a", { title: "First" })]);
       await user.click(await screen.findByRole("checkbox", { name: "Mark done" }));
-      expect(await screen.findByRole("status")).toHaveTextContent("Done: “First”");
-      await user.click(screen.getByRole("button", { name: "Undo" }));
+      expect(await screen.findByRole("checkbox", { name: "Reopen" })).toBeInTheDocument();
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+      (document.activeElement as HTMLElement | null)?.blur();
+      await user.keyboard("{Meta>}z{/Meta}");
       expect(setStatus).toHaveBeenLastCalledWith("a", "open");
       expect(await screen.findByRole("checkbox", { name: "Mark done" })).toBeInTheDocument();
-      expect(screen.queryByRole("status")).not.toBeInTheDocument();
     });
 
     it("takes back ticking a repeating note through undoRepeat", async () => {
@@ -694,7 +695,9 @@ describe("MainWindow", () => {
       });
       setStatus.mockResolvedValueOnce("next" as never);
       await user.click(await screen.findByRole("checkbox", { name: "Mark done" }));
-      await screen.findByRole("status");
+      // Let the tick finish saving (that is when undo learns the next note's id).
+      await waitFor(() => expect(setStatus).toHaveBeenCalledWith("a", "done"));
+      await act(async () => {});
       (document.activeElement as HTMLElement | null)?.blur();
       await user.keyboard("{Meta>}z{/Meta}");
       expect(undoRepeat).toHaveBeenCalledWith("a", "next");

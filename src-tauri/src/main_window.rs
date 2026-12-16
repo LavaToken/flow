@@ -69,6 +69,13 @@ pub fn setup_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
             MENU_QUIT => app.exit(0),
             _ => {}
         });
+    // macOS: the monochrome wave mark as a template image, so the menu bar tints it
+    // for light and dark mode. Elsewhere the app icon reads better on any taskbar.
+    #[cfg(target_os = "macos")]
+    {
+        tray = tray.icon_templated(tauri::include_image!("icons/tray.png"));
+    }
+    #[cfg(not(target_os = "macos"))]
     if let Some(icon) = app.default_window_icon() {
         tray = tray.icon(icon.clone());
     }

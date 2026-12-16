@@ -376,15 +376,20 @@ export function MainWindow({
       try {
         const nextId = await setStatus(note.id, next);
         if (next === "done") {
-          pushUndo({
-            label: `Done: “${noteLabel(note)}”`,
-            undo: async () => {
-              stopLinger(note.id);
-              if (typeof nextId === "string" && undoRepeat) await undoRepeat(note.id, nextId);
-              else await setStatus(note.id, "open");
-              await reload();
+          pushUndo(
+            {
+              label: `Done: “${noteLabel(note)}”`,
+              undo: async () => {
+                stopLinger(note.id);
+                if (typeof nextId === "string" && undoRepeat) await undoRepeat(note.id, nextId);
+                else await setStatus(note.id, "open");
+                await reload();
+              },
             },
-          });
+            // No toast for a tick: the note stays ticked in the list for a moment, so
+            // a click on the box takes it back. ⌘Z still works.
+            { quiet: true },
+          );
         }
       } catch (err) {
         setError(`Couldn't update note: ${message(err)}`);

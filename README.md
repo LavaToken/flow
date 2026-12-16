@@ -32,8 +32,8 @@ milestones.
 - **Done and the Archive.** Ticking a note moves it to the Archive after a few seconds.
   Archived notes can be searched, restored or deleted, and are deleted for good after 30
   days.
-- **Undo.** Ticks, restores, deletes and edits show an Undo button for a few seconds, and
-  `⌘Z` takes back recent ones.
+- **Undo.** Restores, deletes and edits show an Undo button for a few seconds, and `⌘Z`
+  takes back recent actions, ticks included.
 - **Repeating notes.** "take out trash every monday", "water plants weekly" or "standup on
   weekdays" repeat on their own (or set Repeat by hand: daily, weekdays, weekly, monthly,
   yearly). Ticking one archives it and adds the next.

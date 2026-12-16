@@ -39,7 +39,8 @@ export class UndoStack {
 export interface Undo {
   /** The entry the toast shows, or null once it has timed out or been used. */
   toast: UndoEntry | null;
-  push: (entry: UndoEntry) => void;
+  /** Remembers `entry`. `quiet`: no toast (⌘Z still takes it back). */
+  push: (entry: UndoEntry, options?: { quiet?: boolean }) => void;
   /** Takes back the latest action, if any. */
   undo: () => Promise<void>;
   /** Forgets `entry`, e.g. once a delayed delete has run. */
@@ -59,9 +60,13 @@ export function useUndo(onError: (err: unknown) => void): Undo {
     setToast(null);
   }, []);
 
-  const push = useCallback((entry: UndoEntry) => {
+  const push = useCallback((entry: UndoEntry, options: { quiet?: boolean } = {}) => {
     stack.current.push(entry);
     clearTimeout(timer.current);
+    if (options.quiet) {
+      setToast(null);
+      return;
+    }
     setToast(entry);
     timer.current = setTimeout(() => setToast(null), UNDO_TOAST_MS);
   }, []);

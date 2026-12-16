@@ -85,8 +85,9 @@ Table `notes` (see `src-tauri/migrations/`):
       urgency (Low / Medium / High). The crop-out button swaps the window for a small
       always-on-top one listing the five most relevant open notes (deadline + urgency,
       `src/domain/relevance.ts`). Search (⌘F) and quick filters (Overdue, Today, This
-      week, High urgency, Unsorted), also in the Archive. Undo (toast and ⌘Z) for ticks,
-      restores, Archive deletes (delayed 5 s instead of a confirm) and detail edits.
+      week, High urgency, Unsorted), also in the Archive. Undo (toast and ⌘Z) for
+      restores, Archive deletes (delayed 5 s instead of a confirm) and detail edits; ticks
+      have no toast (the ticked note lingers, click again to reopen) but ⌘Z works.
       Repeating notes: ticking one archives it and adds the next (`src/domain/recurrence.ts`,
       steps counted from the due date in the user's zone; missed ones are skipped).
 - [x] **M5 — Notifications.** Local notifications for open notes with a due time;

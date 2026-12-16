@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#fff"/>
+  <g transform="translate(512 512) scale(0.74) translate(-512 -502)">
+    <path fill="#000" fill-rule="evenodd" d="M100 710 C300 700 420 570 500 450 C570 340 620 270 695 270 C775 270 805 400 845 520 C865 580 890 630 924 650 C850 690 770 725 650 728 C480 732 300 735 100 710 Z M622 440 a30 40 0 1 0 60 0 a30 40 0 1 0 -60 0 Z M712 440 a30 40 0 1 0 60 0 a30 40 0 1 0 -60 0 Z"/>
+  </g>
+</svg>
