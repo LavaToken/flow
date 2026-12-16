@@ -95,6 +95,7 @@ export function mergedEnv({ env, dotenv, settings }: LlmEnv): Record<string, str
 export function providerConfigFromLlmEnv(llmEnv: LlmEnv): ProviderConfig {
   const merged = mergedEnv(llmEnv);
   const config = configFromEnv(merged);
+  if (config.provider === "apple") return config;
   // In the webview the Anthropic SDK can't read ANTHROPIC_API_KEY or an `ant auth` profile itself.
   const apiKey =
     config.apiKey ??

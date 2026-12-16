@@ -40,7 +40,8 @@ Table `notes` (see `src-tauri/migrations/`):
   a note. If enrichment fails, the note stays with `enrichment_status = failed` and its raw
   text intact.
 - **Pluggable LLM.** All model access goes through one interface:
-  `parse_note(text, now, tz) -> ParsedNote` (`createParseNote` in `src/llm`). Two providers:
+  `parse_note(text, now, tz) -> ParsedNote` (`createParseNote` in `src/llm`). Three providers:
+  Apple's on-device model (Foundation Models, the default on a Mac with Apple Intelligence),
   any OpenAI-compatible endpoint (Ollama, LM Studio, OpenRouter, OpenAI) and Claude through
   the official Anthropic SDK.
 - **Deterministic dates.** Due dates are computed by chrono-node, not the LLM, using the

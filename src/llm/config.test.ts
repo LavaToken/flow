@@ -64,6 +64,14 @@ describe("configFromEnv", () => {
     });
   });
 
+  it("configures Apple's on-device model, which needs no model or key", () => {
+    expect(configFromEnv({ FLOW_LLM_PROVIDER: "apple" })).toEqual({ provider: "apple" });
+    expect(configFromEnv({ FLOW_LLM_PROVIDER: "apple", FLOW_LLM_TIMEOUT_MS: "5000" })).toEqual({
+      provider: "apple",
+      timeoutMs: 5000,
+    });
+  });
+
   it("rejects an unknown provider or effort", () => {
     expect(() => configFromEnv({ FLOW_LLM_PROVIDER: "gemini" })).toThrow(/FLOW_LLM_PROVIDER/);
     expect(() => configFromEnv({ FLOW_LLM_PROVIDER: "anthropic", FLOW_LLM_EFFORT: "max" })).toThrow(

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { findOverrides, parseDotenv, type LlmEnv, type Override } from "../enrichment/config";
+import { describeAppleAvailability, type AppleAvailability } from "../llm/apple";
 import {
   parseSettings,
   serializeSettings,
@@ -42,14 +43,50 @@ export interface SettingsViewProps {
   onShown?: (callback: () => void) => () => void;
   /** Local Ollama models, offered as suggestions for the model field. */
   listModels?: () => Promise<string[]>;
+  /** Whether Apple's on-device model can run on this Mac, or why not. */
+  appleAvailability?: () => Promise<AppleAvailability>;
+  /** Opens System Settings where Apple Intelligence is turned on. */
+  openAppleSettings?: () => Promise<void>;
 }
 
 const PROVIDER_LABELS: Record<ProviderName, string> = {
+  apple: "Apple Intelligence (on this Mac)",
   "openai-compatible": "OpenAI-compatible (Ollama, LM Studio, OpenAI, OpenRouter)",
   anthropic: "Anthropic (Claude)",
 };
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+function AppleStatus({
+  status,
+  onOpenSettings,
+}: {
+  status: AppleAvailability | null;
+  onOpenSettings: (() => void) | undefined;
+}) {
+  if (status === null) return null;
+  const problem = describeAppleAvailability(status);
+  if (!problem) {
+    return (
+      <p className="settings-note" role="status">
+        Ready. Notes are sorted on this Mac, with nothing to download and no account.
+      </p>
+    );
+  }
+  return (
+    <p className="settings-note settings-warning" role="status">
+      {problem} Until then flow uses Ollama if it&apos;s running.
+      {status === "apple_intelligence_not_enabled" && onOpenSettings && (
+        <>
+          {" "}
+          <button type="button" className="settings-link" onClick={onOpenSettings}>
+            Open System Settings
+          </button>
+        </>
+      )}
+    </p>
+  );
+}
 
 function OverrideNote({
   override,
@@ -69,7 +106,7 @@ function OverrideNote({
 }
 
 export function SettingsView(props: SettingsViewProps) {
-  const { load, onShown, listModels } = props;
+  const { load, onShown, listModels, appleAvailability } = props;
   const [snapshot, setSnapshot] = useState<SettingsSnapshot | null>(null);
   const [settings, setSettings] = useState<Settings>({});
   const [fileError, setFileError] = useState<string | null>(null);
@@ -79,6 +116,7 @@ export function SettingsView(props: SettingsViewProps) {
   const [apiKey, setApiKeyInput] = useState("");
   const [recording, setRecording] = useState(false);
   const [models, setModels] = useState<string[]>([]);
+  const [apple, setApple] = useState<AppleAvailability | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -128,6 +166,16 @@ export function SettingsView(props: SettingsViewProps) {
   useEffect(() => {
     listModels?.().then(setModels, () => setModels([]));
   }, [listModels]);
+
+  // Checked on open and whenever settings are shown again (e.g. after the
+  // user turned Apple Intelligence on). Never polled.
+  const checkApple = useCallback(() => {
+    appleAvailability?.().then(setApple, () => setApple("unknown"));
+  }, [appleAvailability]);
+  useEffect(() => {
+    checkApple();
+    return onShown?.(checkApple);
+  }, [checkApple, onShown]);
 
   const { suspendHotkey } = props;
   const stopRecording = useCallback(() => {
@@ -267,6 +315,8 @@ export function SettingsView(props: SettingsViewProps) {
   }
 
   const isOpenAI = form.provider === "openai-compatible";
+  const isApple = form.provider === "apple";
+  const { openAppleSettings } = props;
   return (
     <div className="settings">
       <form onSubmit={(e) => void save(e)}>
@@ -293,6 +343,16 @@ export function SettingsView(props: SettingsViewProps) {
               </select>
             </label>
             <OverrideNote override={overrides.provider} value={overrideValue(overrides.provider)} />
+            {isApple && (
+              <AppleStatus
+                status={apple}
+                onOpenSettings={
+                  openAppleSettings
+                    ? () => void openAppleSettings().catch((err: unknown) => setError(message(err)))
+                    : undefined
+                }
+              />
+            )}
 
             {isOpenAI && (
               <>
@@ -313,52 +373,60 @@ export function SettingsView(props: SettingsViewProps) {
               </>
             )}
 
-            <label className="settings-field">
-              <span>Model</span>
-              <input
-                value={form.model}
-                placeholder={modelPlaceholder(form.provider)}
-                spellCheck={false}
-                list={isOpenAI && models.length > 0 ? "settings-models" : undefined}
-                onChange={(e) => setForm({ ...form, model: e.target.value })}
-              />
-            </label>
-            {isOpenAI && models.length > 0 && (
-              <datalist id="settings-models">
-                {models.map((m) => (
-                  <option key={m} value={m} />
-                ))}
-              </datalist>
-            )}
-            <OverrideNote override={overrides.model} value={overrideValue(overrides.model)} />
+            {!isApple && (
+              <>
+                <label className="settings-field">
+                  <span>Model</span>
+                  <input
+                    value={form.model}
+                    placeholder={modelPlaceholder(form.provider)}
+                    spellCheck={false}
+                    list={isOpenAI && models.length > 0 ? "settings-models" : undefined}
+                    onChange={(e) => setForm({ ...form, model: e.target.value })}
+                  />
+                </label>
+                {isOpenAI && models.length > 0 && (
+                  <datalist id="settings-models">
+                    {models.map((m) => (
+                      <option key={m} value={m} />
+                    ))}
+                  </datalist>
+                )}
+                <OverrideNote override={overrides.model} value={overrideValue(overrides.model)} />
 
-            <label className="settings-field">
-              <span>API key</span>
-              <input
-                type="password"
-                value={apiKey}
-                autoComplete="off"
-                spellCheck={false}
-                placeholder={
-                  hasStoredKey
-                    ? "Saved in the keychain. Type to replace it."
-                    : isOpenAI
-                      ? "Not needed for Ollama or LM Studio"
-                      : "sk-ant-…"
-                }
-                onChange={(e) => setApiKeyInput(e.target.value)}
-              />
-            </label>
-            {hasStoredKey && (
-              <p className="settings-note">
-                A key for this provider is saved in the keychain.{" "}
-                <button type="button" className="settings-link" onClick={() => void removeKey()}>
-                  Remove it
-                </button>
-              </p>
+                <label className="settings-field">
+                  <span>API key</span>
+                  <input
+                    type="password"
+                    value={apiKey}
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder={
+                      hasStoredKey
+                        ? "Saved in the keychain. Type to replace it."
+                        : isOpenAI
+                          ? "Not needed for Ollama or LM Studio"
+                          : "sk-ant-…"
+                    }
+                    onChange={(e) => setApiKeyInput(e.target.value)}
+                  />
+                </label>
+                {hasStoredKey && (
+                  <p className="settings-note">
+                    A key for this provider is saved in the keychain.{" "}
+                    <button
+                      type="button"
+                      className="settings-link"
+                      onClick={() => void removeKey()}
+                    >
+                      Remove it
+                    </button>
+                  </p>
+                )}
+                {/* Never show an overriding key's value. */}
+                <OverrideNote override={overrides.api_key} />
+              </>
             )}
-            {/* Never show an overriding key's value. */}
-            <OverrideNote override={overrides.api_key} />
           </div>
         </section>
 

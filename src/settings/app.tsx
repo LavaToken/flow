@@ -1,3 +1,4 @@
+import { appleAvailability, openAppleIntelligenceSettings } from "../enrichment/bridge";
 import { detectOllama, pickOllamaModel } from "../enrichment/ollama";
 import {
   captureHotkey,
@@ -47,6 +48,8 @@ export default function SettingsApp() {
       setLaunchAtLogin={setLaunchAtLogin}
       notifyChanged={notifySettingsChanged}
       listModels={listModels}
+      appleAvailability={appleAvailability}
+      openAppleSettings={openAppleIntelligenceSettings}
     />
   );
 }
