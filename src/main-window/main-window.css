@@ -372,39 +372,60 @@ kbd {
   justify-content: space-between;
   max-width: 560px;
   margin: 0 auto;
-  padding: 14px 24px 10px;
-  background: color-mix(in srgb, Canvas 75%, transparent);
+  padding: 18px 28px 14px;
+  background: color-mix(in srgb, Canvas 72%, transparent);
   backdrop-filter: saturate(180%) blur(16px);
   -webkit-backdrop-filter: saturate(180%) blur(16px);
 }
 
 .settings-layer-header h1 {
   margin: 0;
-  font-size: 20px;
-  font-weight: 700;
+  font-family:
+    ui-rounded,
+    "SF Pro Rounded",
+    -apple-system,
+    system-ui,
+    sans-serif;
+  font-size: 24px;
+  font-weight: 600;
   letter-spacing: -0.01em;
 }
 
+/* Done: an accent-tinted pill that presses in with a spring. */
 .settings-layer-header button {
-  padding: 4px 12px;
+  --done-accent: Highlight;
+  height: 28px;
+  padding: 0 16px;
   font: inherit;
   font-size: 13px;
-  font-weight: 500;
-  color: inherit;
-  background: color-mix(in srgb, CanvasText 7%, Canvas);
-  border: 0.5px solid color-mix(in srgb, CanvasText 10%, transparent);
+  font-weight: 600;
+  color: var(--done-accent);
+  background: color-mix(in srgb, var(--done-accent) 12%, transparent);
+  border: none;
   border-radius: 999px;
   transition:
-    background-color 160ms ease-out,
-    transform 120ms ease-out;
+    background-color 180ms var(--ease-out-ios),
+    transform 260ms var(--ease-spring);
+}
+
+@supports (color: AccentColor) {
+  .settings-layer-header button {
+    --done-accent: AccentColor;
+  }
 }
 
 .settings-layer-header button:hover {
-  background: color-mix(in srgb, CanvasText 11%, Canvas);
+  background: color-mix(in srgb, var(--done-accent) 18%, transparent);
 }
 
 .settings-layer-header button:active {
-  transform: scale(0.96);
+  transform: scale(0.95);
+  transition-duration: 80ms;
+}
+
+.settings-layer {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
 }
 
 .settings-layer .settings {

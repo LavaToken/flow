@@ -62,12 +62,20 @@ function fakes(overrides: Partial<LlmEnv> = {}, snapshot: Partial<SettingsSnapsh
   return { props, calls, saved: () => JSON.parse(state.llmEnv.settings ?? "null") as unknown };
 }
 
+/** Opens the provider menu and picks the option whose label starts with `label`. */
+async function pickProvider(user: ReturnType<typeof userEvent.setup>, label: string) {
+  await user.click(await screen.findByRole("combobox", { name: "Provider" }));
+  await user.click(screen.getByRole("option", { name: new RegExp(`^${label}`) }));
+}
+
 describe("SettingsView", () => {
   it("shows the saved settings", async () => {
     setup();
     expect(await screen.findByLabelText("Model")).toHaveValue("llama3.2:latest");
     expect(screen.getByLabelText("Base URL")).toHaveValue("http://localhost:11434/v1");
-    expect(screen.getByLabelText("Provider")).toHaveValue("openai-compatible");
+    expect(screen.getByRole("combobox", { name: "Provider" })).toHaveTextContent(
+      "OpenAI-compatible",
+    );
     expect(screen.getByText("Ctrl+Shift+Space")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
   });
@@ -75,7 +83,7 @@ describe("SettingsView", () => {
   it("saves edited fields, keeps the rest, puts the key in the keychain and tells other windows", async () => {
     const user = userEvent.setup();
     const { props, saved } = setup();
-    await user.selectOptions(await screen.findByLabelText("Provider"), "anthropic");
+    await pickProvider(user, "Anthropic");
     expect(screen.queryByLabelText("Base URL")).not.toBeInTheDocument();
     await user.clear(screen.getByLabelText("Model"));
     await user.type(screen.getByLabelText("API key"), "sk-ant-secret");
@@ -248,7 +256,9 @@ describe("SettingsView with Apple's on-device model", () => {
   it("hides the model and key fields and says it's ready", async () => {
     const { props } = fakes({ settings: APPLE });
     render(<SettingsView {...props} appleAvailability={vi.fn(async () => "available" as const)} />);
-    expect(await screen.findByLabelText("Provider")).toHaveValue("apple");
+    expect(await screen.findByRole("combobox", { name: "Provider" })).toHaveTextContent(
+      "Apple Intelligence",
+    );
     expect(await screen.findByText(/Ready\. Notes are sorted on this Mac/)).toBeInTheDocument();
     expect(screen.queryByLabelText("Model")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("API key")).not.toBeInTheDocument();
@@ -274,11 +284,12 @@ describe("SettingsView with Apple's on-device model", () => {
     const user = userEvent.setup();
     const { props, saved } = fakes();
     render(<SettingsView {...props} appleAvailability={vi.fn(async () => "available" as const)} />);
-    await user.selectOptions(await screen.findByLabelText("Provider"), "apple");
+    await pickProvider(user, "Apple Intelligence");
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(saved()).toMatchObject({ llm: { provider: "apple", model: "llama3.2:latest" } }),
     );
-    expect(screen.getAllByRole("option")[0]).toHaveValue("apple");
+    await user.click(screen.getByRole("combobox", { name: "Provider" }));
+    expect(screen.getAllByRole("option")[0]).toHaveTextContent("Apple Intelligence");
   });
 });

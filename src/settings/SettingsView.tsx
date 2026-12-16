@@ -15,6 +15,7 @@ import {
   type SettingsForm,
 } from "./form";
 import { acceleratorFromKeyPress, DEFAULT_HOTKEY, formatHotkey } from "./hotkey";
+import { Select, type SelectOption } from "./Select";
 import "./settings.css";
 
 /** Everything the view shows, read fresh each time it opens. */
@@ -49,11 +50,15 @@ export interface SettingsViewProps {
   openAppleSettings?: () => Promise<void>;
 }
 
-const PROVIDER_LABELS: Record<ProviderName, string> = {
-  apple: "Apple Intelligence (on this Mac)",
-  "openai-compatible": "OpenAI-compatible (Ollama, LM Studio, OpenAI, OpenRouter)",
-  anthropic: "Anthropic (Claude)",
-};
+const PROVIDER_OPTIONS: readonly SelectOption<ProviderName>[] = [
+  { value: "apple", label: "Apple Intelligence", detail: "On this Mac, nothing leaves it" },
+  {
+    value: "openai-compatible",
+    label: "OpenAI-compatible",
+    detail: "Ollama, LM Studio, OpenAI, OpenRouter",
+  },
+  { value: "anthropic", label: "Anthropic", detail: "Claude, with your API key" },
+];
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -329,19 +334,15 @@ export function SettingsView(props: SettingsViewProps) {
         <section className="settings-group" aria-labelledby="settings-llm">
           <h2 id="settings-llm">Language model</h2>
           <div className="settings-card">
-            <label className="settings-field">
-              <span>Provider</span>
-              <select
+            <div className="settings-field">
+              <span id="settings-provider-label">Provider</span>
+              <Select
+                labelledBy="settings-provider-label"
                 value={form.provider}
-                onChange={(e) => setForm({ ...form, provider: e.target.value as ProviderName })}
-              >
-                {Object.entries(PROVIDER_LABELS).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
+                options={PROVIDER_OPTIONS}
+                onChange={(provider) => setForm({ ...form, provider })}
+              />
+            </div>
             <OverrideNote override={overrides.provider} value={overrideValue(overrides.provider)} />
             {isApple && (
               <AppleStatus

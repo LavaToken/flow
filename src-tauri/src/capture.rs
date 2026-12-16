@@ -1,6 +1,7 @@
 //! The quick-capture window: a small, frameless, always-on-top input that is
 //! created hidden at startup (see `tauri.conf.json`) so showing it is instant.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Emitter, Manager, Runtime, Window, WindowEvent};
 
 /// Window label, as declared in `tauri.conf.json`.
@@ -45,10 +46,107 @@ pub fn round_corners<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Keeps the rest of flow out of the way while the capture bar is up (macOS).
+///
+/// Showing the bar activates flow, and macOS brings an active app's main window
+/// (the list) to the front with it, so it would flash over the app the user was
+/// in. When the bar is opened from another app, flow's other windows are taken
+/// off screen first and put back behind everything once the bar closes, and
+/// focus goes back to that app.
+#[cfg(target_os = "macos")]
+mod focus {
+    use super::WINDOW_LABEL;
+    use objc2_app_kit::{
+        NSApplicationActivationOptions, NSRunningApplication, NSWindow, NSWorkspace,
+    };
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicI32, Ordering};
+    use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
+
+    /// Process id of the app the user was in; 0 when it was flow itself.
+    static PID: AtomicI32 = AtomicI32::new(0);
+    /// Labels of the flow windows taken off screen while the bar is up.
+    static PARKED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    /// Runs `f` on the window's NSWindow. Main thread only.
+    fn with_ns_window<R: Runtime>(window: &WebviewWindow<R>, f: impl FnOnce(&NSWindow)) {
+        let Ok(ptr) = window.ns_window() else { return };
+        // SAFETY: Tauri returns the window's live NSWindow, and every caller runs
+        // on the main thread (see `capture::show` and `capture::hide`).
+        if let Some(ns_window) = unsafe { ptr.cast::<NSWindow>().as_ref() } {
+            f(ns_window);
+        }
+    }
+
+    /// Call before the bar is shown: remembers the app in front and, if it isn't
+    /// flow, takes flow's other visible windows off screen.
+    pub fn before_show<R: Runtime>(app: &AppHandle<R>) {
+        let front = NSWorkspace::sharedWorkspace().frontmostApplication();
+        let ours = NSRunningApplication::currentApplication().processIdentifier();
+        let pid = front.map_or(0, |a| a.processIdentifier());
+        let from_elsewhere = pid != ours && pid != 0;
+        PID.store(if from_elsewhere { pid } else { 0 }, Ordering::SeqCst);
+        if !from_elsewhere {
+            return;
+        }
+        let Ok(mut parked) = PARKED.lock() else {
+            return;
+        };
+        for (label, window) in app.webview_windows() {
+            if label == WINDOW_LABEL || !window.is_visible().unwrap_or(false) {
+                continue;
+            }
+            with_ns_window(&window, |w| w.orderOut(None));
+            parked.push(label);
+        }
+    }
+
+    /// Whether the bar was opened from another app.
+    pub fn came_from_elsewhere() -> bool {
+        PID.load(Ordering::SeqCst) != 0
+    }
+
+    /// Call after the bar is hidden. With `return_focus`, activates the app the user
+    /// was in (Escape, Enter, the hotkey); otherwise focus is already where the
+    /// user put it (a click elsewhere, Spotlight). Puts parked windows back,
+    /// behind everything. Returns whether focus went back to that app.
+    pub fn after_hide<R: Runtime>(app: &AppHandle<R>, return_focus: bool) -> bool {
+        let pid = PID.swap(0, Ordering::SeqCst);
+        let restored = return_focus
+            && pid != 0
+            && NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+                .is_some_and(|a| a.activateWithOptions(NSApplicationActivationOptions::empty()));
+        let labels = PARKED
+            .lock()
+            .map(|mut p| std::mem::take(&mut *p))
+            .unwrap_or_default();
+        for label in labels {
+            if let Some(window) = app.get_webview_window(&label) {
+                with_ns_window(&window, |w| w.orderBack(None));
+            }
+        }
+        restored
+    }
+}
+
+/// Shows the capture bar. AppKit work runs on the main thread.
 pub fn show<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        if let Err(err) = show_now(&handle) {
+            eprintln!("flow: failed to show capture window: {err}");
+        }
+    })
+}
+
+fn show_now<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let Some(window) = app.get_webview_window(WINDOW_LABEL) else {
         return Ok(());
     };
+    #[cfg(target_os = "macos")]
+    if !window.is_visible().unwrap_or(false) {
+        focus::before_show(app);
+    }
     window.center()?;
     window.show()?;
     window.set_focus()?;
@@ -56,17 +154,50 @@ pub fn show<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Hides the capture bar and hands focus back (Escape, Enter, the hotkey).
 pub fn hide<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        if let Err(err) = hide_now(&handle, true) {
+            eprintln!("flow: failed to hide capture window: {err}");
+        }
+    })
+}
+
+/// `return_focus`: activate the app the user came from. False when the user
+/// already moved focus elsewhere (a click outside, Spotlight).
+fn hide_now<R: Runtime>(app: &AppHandle<R>, return_focus: bool) -> tauri::Result<()> {
+    // Hiding makes the bar lose focus; that focus event must not start a second hide.
+    if HIDING.swap(true, Ordering::SeqCst) {
+        return Ok(());
+    }
+    let result = hide_inner(app, return_focus);
+    HIDING.store(false, Ordering::SeqCst);
+    result
+}
+
+/// Set while `hide_now` runs.
+static HIDING: AtomicBool = AtomicBool::new(false);
+
+fn hide_inner<R: Runtime>(app: &AppHandle<R>, return_focus: bool) -> tauri::Result<()> {
     let Some(window) = app.get_webview_window(WINDOW_LABEL) else {
         return Ok(());
     };
-    window.hide()?;
-
-    // On macOS, hiding a window leaves our app active. Hiding the app hands
-    // focus back to whatever the user was typing in, unless another of our
-    // windows is open and should stay put.
     #[cfg(target_os = "macos")]
     {
+        // Hide first, while flow's other windows are still off screen, so macOS
+        // has no other flow window to bring forward; then hand focus back.
+        let came_from_elsewhere = focus::came_from_elsewhere();
+        window.hide()?;
+        let restored = focus::after_hide(app, return_focus);
+        if restored || (return_focus && came_from_elsewhere) {
+            return Ok(());
+        }
+        if !return_focus {
+            return Ok(());
+        }
+        // Opened from within flow (or that app has quit). With no other flow
+        // window open, hiding the app hands focus back to whatever is underneath.
         let other_visible = app
             .webview_windows()
             .values()
@@ -74,8 +205,13 @@ pub fn hide<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         if !other_visible {
             app.hide()?;
         }
+        Ok(())
     }
-    Ok(())
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = return_focus;
+        window.hide()
+    }
 }
 
 pub fn toggle<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
@@ -98,7 +234,10 @@ pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
     if !window.is_visible().unwrap_or(false) {
         return;
     }
-    if let Err(err) = hide(window.app_handle()) {
+    // Focus already went where the user wanted (another app, Spotlight, another
+    // flow window): get out of the way without taking it back. Window events
+    // arrive on the main thread.
+    if let Err(err) = hide_now(window.app_handle(), false) {
         eprintln!("flow: failed to hide capture window: {err}");
     }
 }
