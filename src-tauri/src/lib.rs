@@ -29,6 +29,10 @@ pub fn run() {
         .setup(|app| {
             #[cfg(desktop)]
             {
+                #[cfg(target_os = "macos")]
+                if let Err(err) = capture::round_corners(app.handle()) {
+                    eprintln!("flow: failed to round the capture window: {err}");
+                }
                 hotkey::setup(app.handle())?;
                 main_window::setup_tray(app.handle())?;
                 login::apply_default(app.handle());
@@ -40,7 +44,10 @@ pub fn run() {
             }
             Ok(())
         })
-        .on_window_event(main_window::on_window_event)
+        .on_window_event(|window, event| {
+            main_window::on_window_event(window, event);
+            capture::on_window_event(window, event);
+        })
         .invoke_handler(tauri::generate_handler![
             capture::hide_capture,
             llm_env::llm_env,
@@ -53,7 +60,6 @@ pub fn run() {
             hotkey::suspend_capture_hotkey,
             login::launch_at_login,
             login::set_launch_at_login,
-            main_window::open_settings,
             notifications::set_notification_schedule
         ])
         .build(tauri::generate_context!())

@@ -1,5 +1,5 @@
-//! The main (expanded) window and the settings window: hidden instead of
-//! closed, and reopened from the tray menu or, on macOS, the dock icon.
+//! The main (expanded) window: hidden instead of closed, and reopened from the
+//! tray menu or, on macOS, the dock icon. Settings are a view inside it.
 
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
@@ -7,17 +7,15 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, Window, WindowEvent};
 
 /// Window label, as declared in `tauri.conf.json`.
 pub const WINDOW_LABEL: &str = "main";
-/// The settings window, also declared (hidden) in `tauri.conf.json`.
-pub const SETTINGS_LABEL: &str = "settings";
-/// Sent to the settings window when it is shown, so it rereads settings.
-pub const SETTINGS_SHOWN_EVENT: &str = "settings://shown";
+/// Sent to the main window to show its settings view (see `src/domain/events.ts`).
+pub const OPEN_SETTINGS_EVENT: &str = "settings://open";
 
 const MENU_OPEN: &str = "open";
 const MENU_SETTINGS: &str = "settings";
 const MENU_QUIT: &str = "quit";
 
-fn show_window<R: Runtime>(app: &AppHandle<R>, label: &str) -> tauri::Result<()> {
-    let Some(window) = app.get_webview_window(label) else {
+pub fn show<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+    let Some(window) = app.get_webview_window(WINDOW_LABEL) else {
         return Ok(());
     };
     window.unminimize()?;
@@ -25,25 +23,15 @@ fn show_window<R: Runtime>(app: &AppHandle<R>, label: &str) -> tauri::Result<()>
     window.set_focus()
 }
 
-pub fn show<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
-    show_window(app, WINDOW_LABEL)
-}
-
+/// Shows the main window on its settings view (the tray's "Settings…").
 pub fn show_settings<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
-    show_window(app, SETTINGS_LABEL)?;
-    app.emit_to(SETTINGS_LABEL, SETTINGS_SHOWN_EVENT, ())
+    show(app)?;
+    app.emit_to(WINDOW_LABEL, OPEN_SETTINGS_EVENT, ())
 }
 
-/// Opens the settings window (from the main window's gear button or Cmd+,).
-#[tauri::command]
-pub fn open_settings<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
-    show_settings(&app).map_err(|e| e.to_string())
-}
-
-/// Closing the main or settings window hides it, so the app (and the capture
-/// hotkey) keeps running.
+/// Closing the main window hides it, so the app (and the capture hotkey) keeps running.
 pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
-    if window.label() != WINDOW_LABEL && window.label() != SETTINGS_LABEL {
+    if window.label() != WINDOW_LABEL {
         return;
     }
     if let WindowEvent::CloseRequested { api, .. } = event {

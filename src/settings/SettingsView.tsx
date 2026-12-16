@@ -16,7 +16,7 @@ import {
 import { acceleratorFromKeyPress, DEFAULT_HOTKEY, formatHotkey } from "./hotkey";
 import "./settings.css";
 
-/** Everything the screen shows, read fresh each time it opens. */
+/** Everything the view shows, read fresh each time it opens. */
 export interface SettingsSnapshot {
   llmEnv: LlmEnv;
   /** The capture hotkey in use, or null if none could be registered. */
@@ -25,7 +25,7 @@ export interface SettingsSnapshot {
   launchAtLogin: boolean | null;
 }
 
-export interface SettingsWindowProps {
+export interface SettingsViewProps {
   load: () => Promise<SettingsSnapshot>;
   saveSettings: (contents: string) => Promise<void>;
   setApiKey: (provider: ProviderName, key: string) => Promise<void>;
@@ -35,8 +35,11 @@ export interface SettingsWindowProps {
   setLaunchAtLogin: (enabled: boolean) => Promise<void>;
   /** Tells enrichment and the main window to reread settings. */
   notifyChanged: () => void;
-  /** Subscribes to "the window was opened again"; returns an unsubscribe function. */
-  onShown: (callback: () => void) => () => void;
+  /**
+   * Subscribes to "settings were opened again" while this view stays mounted;
+   * returns an unsubscribe function. The view loads fresh each time it mounts.
+   */
+  onShown?: (callback: () => void) => () => void;
   /** Local Ollama models, offered as suggestions for the model field. */
   listModels?: () => Promise<string[]>;
 }
@@ -65,7 +68,7 @@ function OverrideNote({
   );
 }
 
-export function SettingsWindow(props: SettingsWindowProps) {
+export function SettingsView(props: SettingsViewProps) {
   const { load, onShown, listModels } = props;
   const [snapshot, setSnapshot] = useState<SettingsSnapshot | null>(null);
   const [settings, setSettings] = useState<Settings>({});
@@ -115,7 +118,7 @@ export function SettingsWindow(props: SettingsWindowProps) {
     load().then(apply, (err: unknown) => {
       setError(`Couldn't load settings: ${message(err)}`);
     });
-    return onShown(() => {
+    return onShown?.(() => {
       setStatus(null);
       setError(null);
       void reload();
@@ -253,19 +256,19 @@ export function SettingsWindow(props: SettingsWindowProps) {
 
   if (!snapshot) {
     return (
-      <main className="settings">
+      <div className="settings">
         {error && (
           <p className="settings-error" role="alert">
             {error}
           </p>
         )}
-      </main>
+      </div>
     );
   }
 
   const isOpenAI = form.provider === "openai-compatible";
   return (
-    <main className="settings">
+    <div className="settings">
       <form onSubmit={(e) => void save(e)}>
         {fileError && (
           <p className="settings-error" role="alert">
@@ -273,135 +276,148 @@ export function SettingsWindow(props: SettingsWindowProps) {
           </p>
         )}
 
-        <fieldset>
-          <legend>Language model</legend>
-          <label>
-            Provider
-            <select
-              value={form.provider}
-              onChange={(e) => setForm({ ...form, provider: e.target.value as ProviderName })}
-            >
-              {Object.entries(PROVIDER_LABELS).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <OverrideNote override={overrides.provider} value={overrideValue(overrides.provider)} />
+        <section className="settings-group" aria-labelledby="settings-llm">
+          <h2 id="settings-llm">Language model</h2>
+          <div className="settings-card">
+            <label className="settings-field">
+              <span>Provider</span>
+              <select
+                value={form.provider}
+                onChange={(e) => setForm({ ...form, provider: e.target.value as ProviderName })}
+              >
+                {Object.entries(PROVIDER_LABELS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <OverrideNote override={overrides.provider} value={overrideValue(overrides.provider)} />
 
-          {isOpenAI && (
-            <>
-              <label>
-                Base URL
-                <input
-                  type="url"
-                  value={form.base_url}
-                  placeholder="http://localhost:11434/v1"
-                  spellCheck={false}
-                  onChange={(e) => setForm({ ...form, base_url: e.target.value })}
-                />
-              </label>
-              <OverrideNote
-                override={overrides.base_url}
-                value={overrideValue(overrides.base_url)}
-              />
-            </>
-          )}
-
-          <label>
-            Model
-            <input
-              value={form.model}
-              placeholder={modelPlaceholder(form.provider)}
-              spellCheck={false}
-              list={isOpenAI && models.length > 0 ? "settings-models" : undefined}
-              onChange={(e) => setForm({ ...form, model: e.target.value })}
-            />
-          </label>
-          {isOpenAI && models.length > 0 && (
-            <datalist id="settings-models">
-              {models.map((m) => (
-                <option key={m} value={m} />
-              ))}
-            </datalist>
-          )}
-          <OverrideNote override={overrides.model} value={overrideValue(overrides.model)} />
-
-          <label>
-            API key
-            <input
-              type="password"
-              value={apiKey}
-              autoComplete="off"
-              spellCheck={false}
-              placeholder={
-                hasStoredKey
-                  ? "Saved in the keychain. Type to replace it."
-                  : isOpenAI
-                    ? "Not needed for Ollama or LM Studio"
-                    : "sk-ant-…"
-              }
-              onChange={(e) => setApiKeyInput(e.target.value)}
-            />
-          </label>
-          {hasStoredKey && (
-            <p className="settings-note">
-              A key for this provider is saved in the keychain.{" "}
-              <button type="button" className="settings-link" onClick={() => void removeKey()}>
-                Remove it
-              </button>
-            </p>
-          )}
-          {/* Never show an overriding key's value. */}
-          <OverrideNote override={overrides.api_key} />
-        </fieldset>
-
-        <fieldset>
-          <legend>Capture</legend>
-          <div className="settings-row">
-            <span>Shortcut</span>
-            {recording ? (
-              <span className="settings-recording" role="status">
-                Press the new shortcut… (Esc cancels)
-              </span>
-            ) : (
+            {isOpenAI && (
               <>
-                <kbd>{formatHotkey(form.hotkey)}</kbd>
-                <button type="button" onClick={startRecording}>
-                  Change…
-                </button>
-                {form.hotkey !== DEFAULT_HOTKEY && (
-                  <button
-                    type="button"
-                    className="settings-link"
-                    onClick={() => setForm({ ...form, hotkey: DEFAULT_HOTKEY })}
-                  >
-                    Use default
-                  </button>
-                )}
+                <label className="settings-field">
+                  <span>Base URL</span>
+                  <input
+                    type="url"
+                    value={form.base_url}
+                    placeholder="http://localhost:11434/v1"
+                    spellCheck={false}
+                    onChange={(e) => setForm({ ...form, base_url: e.target.value })}
+                  />
+                </label>
+                <OverrideNote
+                  override={overrides.base_url}
+                  value={overrideValue(overrides.base_url)}
+                />
               </>
             )}
-          </div>
-          {snapshot.hotkey === null && (
-            <p className="settings-note settings-warning">
-              No capture shortcut is active: another app may be using it. Pick a different one.
-            </p>
-          )}
-        </fieldset>
 
-        <fieldset>
-          <legend>Startup</legend>
-          <label className="settings-check">
-            <input
-              type="checkbox"
-              checked={snapshot.launchAtLogin ?? false}
-              disabled={snapshot.launchAtLogin === null}
-              onChange={(e) => void toggleLaunchAtLogin(e.target.checked)}
-            />
-            Open flow at login (in the background)
-          </label>
-        </fieldset>
+            <label className="settings-field">
+              <span>Model</span>
+              <input
+                value={form.model}
+                placeholder={modelPlaceholder(form.provider)}
+                spellCheck={false}
+                list={isOpenAI && models.length > 0 ? "settings-models" : undefined}
+                onChange={(e) => setForm({ ...form, model: e.target.value })}
+              />
+            </label>
+            {isOpenAI && models.length > 0 && (
+              <datalist id="settings-models">
+                {models.map((m) => (
+                  <option key={m} value={m} />
+                ))}
+              </datalist>
+            )}
+            <OverrideNote override={overrides.model} value={overrideValue(overrides.model)} />
+
+            <label className="settings-field">
+              <span>API key</span>
+              <input
+                type="password"
+                value={apiKey}
+                autoComplete="off"
+                spellCheck={false}
+                placeholder={
+                  hasStoredKey
+                    ? "Saved in the keychain. Type to replace it."
+                    : isOpenAI
+                      ? "Not needed for Ollama or LM Studio"
+                      : "sk-ant-…"
+                }
+                onChange={(e) => setApiKeyInput(e.target.value)}
+              />
+            </label>
+            {hasStoredKey && (
+              <p className="settings-note">
+                A key for this provider is saved in the keychain.{" "}
+                <button type="button" className="settings-link" onClick={() => void removeKey()}>
+                  Remove it
+                </button>
+              </p>
+            )}
+            {/* Never show an overriding key's value. */}
+            <OverrideNote override={overrides.api_key} />
+          </div>
+        </section>
+
+        <section className="settings-group" aria-labelledby="settings-capture">
+          <h2 id="settings-capture">Capture</h2>
+          <div className="settings-card">
+            <div className="settings-field settings-row">
+              <span>Shortcut</span>
+              <span className="settings-controls">
+                {recording ? (
+                  <span className="settings-recording" role="status">
+                    Press the new shortcut… (Esc cancels)
+                  </span>
+                ) : (
+                  <>
+                    <kbd>{formatHotkey(form.hotkey)}</kbd>
+                    <button type="button" onClick={startRecording}>
+                      Change…
+                    </button>
+                    {form.hotkey !== DEFAULT_HOTKEY && (
+                      <button
+                        type="button"
+                        className="settings-link"
+                        onClick={() => setForm({ ...form, hotkey: DEFAULT_HOTKEY })}
+                      >
+                        Use default
+                      </button>
+                    )}
+                  </>
+                )}
+              </span>
+            </div>
+            {snapshot.hotkey === null && (
+              <p className="settings-note settings-warning">
+                No capture shortcut is active: another app may be using it. Pick a different one.
+              </p>
+            )}
+          </div>
+        </section>
+
+        <section className="settings-group" aria-labelledby="settings-startup">
+          <h2 id="settings-startup">Startup</h2>
+          <div className="settings-card">
+            <label className="settings-field settings-toggle">
+              <span>
+                Open flow at login
+                <small>In the background: menu bar icon and shortcut only</small>
+              </span>
+              <input
+                type="checkbox"
+                role="switch"
+                className="settings-switch"
+                checked={snapshot.launchAtLogin ?? false}
+                disabled={snapshot.launchAtLogin === null}
+                onChange={(e) => void toggleLaunchAtLogin(e.target.checked)}
+              />
+            </label>
+          </div>
+        </section>
 
         <footer className="settings-footer">
           <span className="settings-status" role="status">
@@ -413,11 +429,15 @@ export function SettingsWindow(props: SettingsWindowProps) {
               status
             )}
           </span>
-          <button type="submit" disabled={busy || !dirty || fileError !== null}>
+          <button
+            type="submit"
+            className="settings-primary"
+            disabled={busy || !dirty || fileError !== null}
+          >
             Save
           </button>
         </footer>
       </form>
-    </main>
+    </div>
   );
 }

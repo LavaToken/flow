@@ -45,6 +45,11 @@ describe("groupNotes", () => {
     expect(group?.notes).toEqual([sooner, later, newNoDue, oldNoDue, done]);
   });
 
+  it("files a note under the domain the user picked, even before enrichment", () => {
+    const picked = note({ domain: "career", title: null, enrichment_status: "pending" });
+    expect(groupNotes([picked]).map((g) => g.key)).toEqual(["career"]);
+  });
+
   it("returns no groups for no notes", () => {
     expect(groupNotes([])).toEqual([]);
   });

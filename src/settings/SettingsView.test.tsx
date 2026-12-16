@@ -1,8 +1,9 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { LlmEnv } from "../enrichment/config";
-import { SettingsWindow, type SettingsSnapshot } from "./SettingsWindow";
+import { MainWindow } from "../main-window/MainWindow";
+import { SettingsView, type SettingsSnapshot } from "./SettingsView";
 
 const SETTINGS = JSON.stringify({
   llm: {
@@ -13,7 +14,13 @@ const SETTINGS = JSON.stringify({
   },
 });
 
-function setup(overrides: Partial<LlmEnv> = {}, snapshot: Partial<SettingsSnapshot> = {}) {
+function setup(...args: Parameters<typeof fakes>) {
+  const result = fakes(...args);
+  render(<SettingsView {...result.props} onShown={vi.fn(() => () => {})} />);
+  return result;
+}
+
+function fakes(overrides: Partial<LlmEnv> = {}, snapshot: Partial<SettingsSnapshot> = {}) {
   let state: SettingsSnapshot = {
     llmEnv: { env: {}, dotenv: null, settings: SETTINGS, api_keys: {}, ...overrides },
     hotkey: "CmdOrCtrl+Shift+Space",
@@ -51,13 +58,11 @@ function setup(overrides: Partial<LlmEnv> = {}, snapshot: Partial<SettingsSnapsh
       state = { ...state, launchAtLogin: enabled };
     }),
     notifyChanged: vi.fn(),
-    onShown: vi.fn(() => () => {}),
   };
-  render(<SettingsWindow {...props} />);
   return { props, calls, saved: () => JSON.parse(state.llmEnv.settings ?? "null") as unknown };
 }
 
-describe("SettingsWindow", () => {
+describe("SettingsView", () => {
   it("shows the saved settings", async () => {
     setup();
     expect(await screen.findByLabelText("Model")).toHaveValue("llama3.2:latest");
@@ -175,5 +180,64 @@ describe("SettingsWindow", () => {
     await user.click(box);
     expect(props.setLaunchAtLogin).toHaveBeenCalledWith(true);
     await waitFor(() => expect(box).toBeChecked());
+  });
+});
+
+describe("SettingsView in the main window", () => {
+  function inMainWindow() {
+    const { props, saved } = fakes();
+    render(
+      <MainWindow
+        loadNotes={async () => []}
+        setStatus={async () => {}}
+        setDetails={async () => {}}
+        onNotesChanged={() => () => {}}
+        // Mounted fresh on each open, so no onShown subscription.
+        renderSettings={() => <SettingsView {...props} />}
+      />,
+    );
+    return { props, saved };
+  }
+
+  it("opens from the gear, saves through the same form, and closes back to the list", async () => {
+    const user = userEvent.setup();
+    const { props, saved } = inMainWindow();
+    await user.click(await screen.findByRole("button", { name: "Settings" }));
+    const dialog = screen.getByRole("dialog", { name: "Settings" });
+    await user.clear(await within(dialog).findByLabelText("Model"));
+    await user.type(within(dialog).getByLabelText("Model"), "qwen3");
+    await user.type(within(dialog).getByLabelText("API key"), "sk-local");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(within(dialog).getByRole("status")).toHaveTextContent("Saved."));
+    expect(saved()).toMatchObject({ llm: { model: "qwen3" } });
+    expect(props.setApiKey).toHaveBeenCalledWith("openai-compatible", "sk-local");
+    expect(props.notifyChanged).toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getByText(/No notes yet/)).toBeInTheDocument();
+  });
+
+  it("rereads settings each time it opens", async () => {
+    const user = userEvent.setup();
+    const { props } = inMainWindow();
+    await user.keyboard("{Control>},{/Control}");
+    await screen.findByLabelText("Model");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    await screen.findByLabelText("Model");
+    expect(props.load).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps Escape for the shortcut recorder instead of closing", async () => {
+    const user = userEvent.setup();
+    const { props } = inMainWindow();
+    await user.click(await screen.findByRole("button", { name: "Settings" }));
+    await user.click(await screen.findByRole("button", { name: "Change…" }));
+    await user.keyboard("{Escape}");
+    expect(props.suspendHotkey).toHaveBeenLastCalledWith(false);
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeInTheDocument();
   });
 });

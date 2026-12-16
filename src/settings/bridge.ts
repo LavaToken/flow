@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
-import { SETTINGS_CHANGED_EVENT, SETTINGS_SHOWN_EVENT } from "../domain/events";
+import { OPEN_SETTINGS_EVENT, SETTINGS_CHANGED_EVENT } from "../domain/events";
 import type { ProviderName } from "../enrichment/settings";
 
 export { loadLlmEnv } from "../enrichment/bridge";
@@ -42,13 +42,6 @@ export function setLaunchAtLogin(enabled: boolean): Promise<void> {
   return invoke("set_launch_at_login", { enabled });
 }
 
-/** Opens the settings window (see main_window.rs). */
-export function openSettings(): void {
-  invoke("open_settings").catch((err: unknown) => {
-    console.warn("flow: could not open settings", err);
-  });
-}
-
 /** Tells the other windows to reread settings. Never throws. */
 export function notifySettingsChanged(): void {
   emit(SETTINGS_CHANGED_EVENT).catch((err: unknown) => {
@@ -74,7 +67,7 @@ export function onSettingsChanged(callback: () => void): () => void {
   return subscribe(SETTINGS_CHANGED_EVENT, callback);
 }
 
-/** Calls `callback` each time the settings window is opened. */
-export function onSettingsShown(callback: () => void): () => void {
-  return subscribe(SETTINGS_SHOWN_EVENT, callback);
+/** Calls `callback` when the tray's "Settings…" asks the main window to show settings. */
+export function onSettingsRequested(callback: () => void): () => void {
+  return subscribe(OPEN_SETTINGS_EVENT, callback);
 }

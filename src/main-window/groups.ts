@@ -16,9 +16,12 @@ const LABELS: Record<GroupKey, string> = {
   other: "Other",
 };
 
-/** Not enriched yet (pending or failed): shown by raw text in "Unsorted". */
+/**
+ * No domain yet: not enriched (pending or failed) and not sorted by the user.
+ * Shown in "Unsorted". A domain the user picks moves the note out at once.
+ */
 export function isUnsorted(note: Note): boolean {
-  return note.enrichment_status !== "done" || note.domain === null;
+  return note.domain === null;
 }
 
 /** Open notes first (soonest due, then newest); done notes last (newest first). */

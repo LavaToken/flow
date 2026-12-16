@@ -232,6 +232,93 @@ describe("notes.setTitle", () => {
   });
 });
 
+describe("notes.setDetails", () => {
+  it("writes title, domain and an exact due in one go, leaving raw_text alone", async () => {
+    const created = await notes.create("call scott tmrw 3:30", { id: "n1" });
+    await notes.completeEnrichment("n1", PARSED);
+    const before = await notes.get("n1");
+
+    await notes.setDetails("n1", {
+      title: "  Call Scott  ",
+      domain: "career",
+      due: { due: "2026-12-18T23:30:00.000Z", due_confidence: "exact" },
+    });
+    expect(await notes.get("n1")).toEqual({
+      ...before,
+      title: "Call Scott",
+      domain: "career",
+      due: "2026-12-18T23:30:00.000Z",
+      due_confidence: "exact",
+    });
+    expect((await notes.get("n1"))?.raw_text).toBe(created.raw_text);
+  });
+
+  it("touches only the fields it is given", async () => {
+    await notes.create("call scott", { id: "n1" });
+    await notes.completeEnrichment("n1", PARSED);
+    const before = await notes.get("n1");
+
+    await notes.setDetails("n1", { domain: "personal" });
+    expect(await notes.get("n1")).toEqual({ ...before, domain: "personal" });
+    await notes.setDetails("n1", {});
+    expect(await notes.get("n1")).toEqual({ ...before, domain: "personal" });
+  });
+
+  it("clears the due date to confidence none, and normalizes instants to UTC", async () => {
+    await notes.create("x", { id: "n1" });
+    await notes.completeEnrichment("n1", PARSED);
+
+    await notes.setDetails("n1", { due: null });
+    expect(await notes.get("n1")).toMatchObject({ due: null, due_confidence: "none" });
+
+    await notes.setDetails("n1", {
+      due: { due: "2026-12-18T09:00:00-08:00", due_confidence: "fuzzy" },
+    });
+    expect(await notes.get("n1")).toMatchObject({
+      due: "2026-12-18T17:00:00.000Z",
+      due_confidence: "fuzzy",
+    });
+  });
+
+  it("moves a note back to Unsorted with a null domain", async () => {
+    await notes.create("x", { id: "n1" });
+    await notes.completeEnrichment("n1", PARSED);
+    await notes.setDetails("n1", { domain: null });
+    expect((await notes.get("n1"))?.domain).toBeNull();
+  });
+
+  it("rejects a blank title, an unknown domain and an invalid instant without writing", async () => {
+    await notes.create("x", { id: "n1" });
+    const before = await notes.get("n1");
+    await expect(notes.setDetails("n1", { title: " ", domain: "school" })).rejects.toBeInstanceOf(
+      EmptyNoteError,
+    );
+    await expect(
+      notes.setDetails("n1", { domain: "work" as unknown as "school" }),
+    ).rejects.toBeInstanceOf(RangeError);
+    await expect(
+      notes.setDetails("n1", { due: { due: "friday", due_confidence: "exact" } }),
+    ).rejects.toBeInstanceOf(RangeError);
+    expect(await notes.get("n1")).toEqual(before);
+  });
+
+  it("keeps a domain and due set before enrichment finishes", async () => {
+    await notes.create("call scott fri", { id: "n1" });
+    await notes.setDetails("n1", {
+      domain: "personal",
+      due: { due: "2026-12-19T01:00:00.000Z", due_confidence: "exact" },
+    });
+    await notes.completeEnrichment("n1", PARSED);
+    expect(await notes.get("n1")).toMatchObject({
+      title: PARSED.title,
+      domain: "personal",
+      due: "2026-12-19T01:00:00.000Z",
+      due_confidence: "exact",
+      enrichment_status: "done",
+    });
+  });
+});
+
 describe("schema constraints", () => {
   const insert = (column: string, value: string) =>
     raw

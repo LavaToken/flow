@@ -35,6 +35,22 @@ describe("CaptureWindow", () => {
     expect(input).toHaveValue("");
   });
 
+  it("plays the sent animation after saving, then clears and hides", async () => {
+    const { save, hide, input } = setup();
+    const bar = input.closest(".capture");
+    await userEvent.type(input, "call mom");
+    expect(bar).toHaveClass("has-text");
+    await userEvent.keyboard("{Enter}");
+    // Saved at once; the text stays (read-only) while it lifts away.
+    expect(save).toHaveBeenCalledWith("call mom");
+    expect(bar).toHaveClass("is-sent");
+    expect(input).toHaveAttribute("readonly");
+    expect(hide).not.toHaveBeenCalled();
+    await waitFor(() => expect(hide).toHaveBeenCalledOnce());
+    expect(bar).not.toHaveClass("is-sent");
+    expect(input).toHaveValue("");
+  });
+
   it("Enter on empty input does nothing", async () => {
     const { save, hide, input } = setup();
     await userEvent.type(input, "   {Enter}");
@@ -56,5 +72,7 @@ describe("CaptureWindow", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Not saved: disk full");
     expect(input).toHaveValue("important");
     expect(hide).not.toHaveBeenCalled();
+    expect(input.closest(".capture")).toHaveClass("is-error");
+    expect(input).not.toHaveAttribute("readonly");
   });
 });

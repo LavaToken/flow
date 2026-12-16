@@ -1,73 +1,212 @@
-html[data-window="settings"] body {
-  margin: 0;
-  background: Canvas;
-  color: CanvasText;
-}
-
+/* Settings, in the style of macOS System Settings: grouped cards with hairline rows,
+   labels on the left, controls on the right. */
 .settings {
-  padding: 16px 24px 20px;
+  --settings-card: color-mix(in srgb, CanvasText 4%, Canvas);
+  --settings-line: color-mix(in srgb, CanvasText 10%, transparent);
+  --settings-field: color-mix(in srgb, CanvasText 6%, Canvas);
+  --settings-accent: Highlight;
+  padding: 8px 24px 0;
   font-size: 13px;
 }
 
-.settings fieldset {
-  margin: 0 0 18px;
-  padding: 0;
-  border: none;
+@supports (color: AccentColor) {
+  .settings {
+    --settings-accent: AccentColor;
+  }
 }
 
-.settings legend {
-  margin-bottom: 8px;
-  padding: 0;
-  font-size: 12px;
+.settings-group {
+  margin: 0 0 22px;
+}
+
+.settings-group h2 {
+  margin: 0 0 6px 12px;
+  font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  opacity: 0.6;
+  letter-spacing: 0.02em;
+  opacity: 0.55;
 }
 
-.settings label {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-top: 10px;
+.settings-card {
+  padding: 0 12px;
+  background: var(--settings-card);
+  border: 0.5px solid var(--settings-line);
+  border-radius: 10px;
+}
+
+.settings-field {
+  display: grid;
+  grid-template-columns: minmax(96px, auto) minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+  min-height: 40px;
+  padding: 6px 0;
+}
+
+.settings-field + .settings-field,
+.settings-note + .settings-field {
+  border-top: 0.5px solid var(--settings-line);
+}
+
+.settings-field > span:first-child {
+  font-weight: 500;
+}
+
+.settings-field small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 400;
+  opacity: 0.6;
 }
 
 .settings input:not([type="checkbox"]),
 .settings select {
-  padding: 5px 8px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 5px 9px;
   font: inherit;
   color: inherit;
-  background: Canvas;
-  border: 1px solid color-mix(in srgb, CanvasText 25%, transparent);
-  border-radius: 5px;
+  text-align: left;
+  background: var(--settings-field);
+  border: 0.5px solid var(--settings-line);
+  border-radius: 6px;
+  outline: none;
+  transition:
+    box-shadow 160ms ease-out,
+    background-color 160ms ease-out;
 }
 
-.settings input:focus,
+.settings input:not([type="checkbox"]):focus,
 .settings select:focus {
-  outline: 2px solid color-mix(in srgb, Highlight 60%, transparent);
-  outline-offset: -1px;
+  background: Canvas;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--settings-accent) 35%, transparent);
 }
 
-.settings label.settings-check {
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
+.settings input::placeholder {
+  opacity: 0.45;
 }
 
-.settings-row {
+.settings-controls {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 10px;
 }
 
-.settings-row > span:first-child {
-  min-width: 64px;
+.settings kbd {
+  padding: 3px 7px;
+  font-family: inherit;
+  font-size: 12px;
+  background: var(--settings-field);
+  border: 0.5px solid var(--settings-line);
+  border-radius: 5px;
+}
+
+.settings button {
+  padding: 4px 11px;
+  font: inherit;
+  color: inherit;
+  background: var(--settings-field);
+  border: 0.5px solid var(--settings-line);
+  border-radius: 6px;
+  cursor: default;
+  transition:
+    background-color 160ms ease-out,
+    transform 120ms ease-out,
+    opacity 160ms ease-out;
+}
+
+.settings button:hover:not(:disabled) {
+  background: color-mix(in srgb, CanvasText 10%, Canvas);
+}
+
+.settings button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.settings button:disabled {
+  opacity: 0.45;
+}
+
+.settings .settings-primary {
+  padding: 5px 16px;
+  font-weight: 500;
+  color: white;
+  background: var(--settings-accent);
+  border-color: transparent;
+}
+
+.settings .settings-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--settings-accent) 88%, black);
+}
+
+.settings .settings-link {
+  padding: 0;
+  font: inherit;
+  color: var(--settings-accent);
+  background: none;
+  border: none;
+}
+
+.settings .settings-link:hover:not(:disabled) {
+  background: none;
+  text-decoration: underline;
+}
+
+/* An iOS-style switch on a real checkbox. */
+.settings-toggle {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.settings-switch {
+  position: relative;
+  width: 34px;
+  height: 20px;
+  margin: 0;
+  background: color-mix(in srgb, CanvasText 18%, transparent);
+  border-radius: 10px;
+  appearance: none;
+  -webkit-appearance: none;
+  outline: none;
+  transition: background-color 220ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.settings-switch::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  background: white;
+  border-radius: 50%;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.25);
+  transition: transform 260ms cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+
+.settings-switch:checked {
+  background: var(--settings-accent);
+}
+
+.settings-switch:checked::before {
+  transform: translateX(14px);
+}
+
+.settings-switch:focus-visible {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--settings-accent) 35%, transparent);
+}
+
+.settings-switch:disabled {
+  opacity: 0.4;
 }
 
 .settings-note {
-  margin: 4px 0 0;
-  font-size: 12px;
-  opacity: 0.7;
+  margin: -2px 0 0;
+  padding: 0 0 8px;
+  font-size: 11px;
+  opacity: 0.65;
 }
 
 .settings-warning,
@@ -77,26 +216,34 @@ html[data-window="settings"] body {
 }
 
 .settings-recording {
-  color: Highlight;
+  color: var(--settings-accent);
 }
 
-.settings-link {
-  padding: 0;
-  font: inherit;
-  color: LinkText;
-  background: none;
-  border: none;
-  cursor: pointer;
-}
-
+/* Save stays in reach at the bottom, over a frosted strip. */
 .settings-footer {
+  position: sticky;
+  bottom: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding-top: 8px;
+  margin: 0 -24px;
+  padding: 12px 24px 16px;
+  background: color-mix(in srgb, Canvas 75%, transparent);
+  backdrop-filter: saturate(180%) blur(16px);
+  -webkit-backdrop-filter: saturate(180%) blur(16px);
 }
 
 .settings-status {
   font-size: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings input,
+  .settings select,
+  .settings button,
+  .settings-switch,
+  .settings-switch::before {
+    transition: none;
+  }
 }

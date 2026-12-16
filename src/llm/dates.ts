@@ -1,8 +1,8 @@
 import * as chrono from "chrono-node";
 import type { DueConfidence } from "../domain/note";
+import { DEFAULT_DUE_HOUR, offsetMinutes, zonedTimeToUtc } from "../domain/time";
 
-/** Hour (local time) used when a note names a day but no time, e.g. "due fri". */
-export const DEFAULT_DUE_HOUR = 9;
+export { DEFAULT_DUE_HOUR, offsetMinutes, zonedTimeToUtc };
 
 export interface ExtractedDue {
   /** UTC ISO 8601 instant, or null when no date was found. */
@@ -111,48 +111,4 @@ export function extractDue(text: string, now: Date, tz: string, meridiem?: Merid
     due_confidence: hasTime ? "exact" : "fuzzy",
     matched_text: result.text,
   };
-}
-
-interface WallClock {
-  year: number;
-  month: number;
-  day: number;
-  hour: number;
-  minute: number;
-  second: number;
-}
-
-/** Minutes to add to UTC to get local time in `tz` at `instant` (e.g. -480 for PST). */
-export function offsetMinutes(instant: Date, tz: string): number {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: tz,
-    hourCycle: "h23",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  }).formatToParts(instant);
-  const value = (type: Intl.DateTimeFormatPartTypes) =>
-    Number(parts.find((p) => p.type === type)?.value);
-  const asUtc = Date.UTC(
-    value("year"),
-    value("month") - 1,
-    value("day"),
-    value("hour"),
-    value("minute"),
-    value("second"),
-  );
-  const truncated = instant.getTime() - instant.getUTCMilliseconds();
-  return Math.round((asUtc - truncated) / 60_000);
-}
-
-/** Converts a wall-clock time in `tz` to the UTC instant it names. */
-export function zonedTimeToUtc(wall: WallClock, tz: string): Date {
-  const naive = Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, wall.second);
-  // Two passes settle the offset, including when the date sits across a DST change from `now`.
-  let guess = naive - offsetMinutes(new Date(naive), tz) * 60_000;
-  guess = naive - offsetMinutes(new Date(guess), tz) * 60_000;
-  return new Date(guess);
 }

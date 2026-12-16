@@ -1,8 +1,10 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, describe, expect, it, vi } from "vitest";
+import type { NoteDetails } from "../db/notes";
 import type { Note, NoteStatus } from "../domain/note";
-import { MainWindow } from "./MainWindow";
+import { applyDetails } from "./details";
+import { MainWindow, type MainWindowProps } from "./MainWindow";
 
 beforeAll(() => {
   // jsdom has no layout, so no scrollIntoView.
@@ -24,15 +26,15 @@ function note(id: string, overrides: Partial<Note> = {}): Note {
   };
 }
 
-function setup(initial: Note[]) {
+function setup(initial: Note[], props: Partial<MainWindowProps> = {}) {
   let notes = initial;
   let changed: () => void = () => {};
   const loadNotes = vi.fn(async () => notes);
   const setStatus = vi.fn(async (id: string, status: NoteStatus) => {
     notes = notes.map((n) => (n.id === id ? { ...n, status } : n));
   });
-  const setTitle = vi.fn(async (id: string, title: string) => {
-    notes = notes.map((n) => (n.id === id ? { ...n, title } : n));
+  const setDetails = vi.fn(async (id: string, details: NoteDetails) => {
+    notes = notes.map((n) => (n.id === id ? applyDetails(n, details) : n));
   });
   const unsubscribe = vi.fn();
   const onNotesChanged = (cb: () => void) => {
@@ -43,17 +45,19 @@ function setup(initial: Note[]) {
     <MainWindow
       loadNotes={loadNotes}
       setStatus={setStatus}
-      setTitle={setTitle}
+      setDetails={setDetails}
       onNotesChanged={onNotesChanged}
       timeZone="America/Los_Angeles"
+      {...props}
     />,
   );
   return {
     ...view,
     loadNotes,
     setStatus,
-    setTitle,
+    setDetails,
     unsubscribe,
+    current: () => notes,
     replace: (next: Note[]) => {
       notes = next;
       act(() => changed());
@@ -63,6 +67,8 @@ function setup(initial: Note[]) {
 
 const selected = () =>
   screen.getAllByRole("option").find((o) => o.getAttribute("aria-selected") === "true");
+const editor = () => screen.queryByRole("group", { name: "Note details" });
+const row = (text: string) => screen.getByText(text, { selector: ".note-text" }).closest("li");
 
 describe("MainWindow", () => {
   it("groups notes with un-enriched ones first, shown by raw text", async () => {
@@ -100,84 +106,218 @@ describe("MainWindow", () => {
     expect(await screen.findByText(/No notes yet/)).toBeInTheDocument();
   });
 
-  it("moves with arrows and j/k, and toggles done with space and x", async () => {
+  it("starts with nothing selected; arrows and j/k select and move, Escape clears", async () => {
     const user = userEvent.setup();
-    const { setStatus } = setup([note("a", { title: "First" }), note("b", { title: "Second" })]);
+    setup([note("a", { title: "First" }), note("b", { title: "Second" })]);
     await screen.findByText("First");
+    expect(selected()).toBeUndefined();
+    expect(editor()).not.toBeInTheDocument();
 
+    await user.keyboard("{ArrowDown}");
     expect(selected()).toHaveTextContent("First");
     await user.keyboard("{ArrowDown}");
     expect(selected()).toHaveTextContent("Second");
     await user.keyboard("k");
     expect(selected()).toHaveTextContent("First");
     await user.keyboard("j");
+    expect(selected()).toHaveTextContent("Second");
+
+    await user.keyboard("{Escape}");
+    expect(selected()).toBeUndefined();
+    await waitFor(() => expect(editor()).not.toBeInTheDocument());
+
+    await user.keyboard("{ArrowUp}");
+    expect(selected()).toHaveTextContent("Second");
+  });
+
+  it("selects a row on click and opens its details, without repeating the text", async () => {
+    const user = userEvent.setup();
+    setup([
+      note("a", {
+        title: "Call Scott",
+        raw_text: "call scott fri 3:30",
+        domain: "career",
+        due: "2026-12-18T23:30:00.000Z",
+        due_confidence: "exact",
+      }),
+      note("b", { title: "Second", due: "2026-12-16T18:00:00.000Z", due_confidence: "fuzzy" }),
+    ]);
+    await screen.findByText("Call Scott");
+    await user.click(screen.getByText("Fri, Dec 18, 3:30 PM"));
+
+    expect(selected()).toHaveTextContent("Call Scott");
+    const panel = within(editor() as HTMLElement);
+    expect(panel.getByLabelText("Date")).toHaveValue("2026-12-18");
+    expect(panel.getByLabelText("Time")).toHaveValue("15:30");
+    expect(panel.getByLabelText("Domain")).toHaveValue("career");
+    // The title and the captured text are not shown again in the details.
+    expect(panel.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(editor()).not.toHaveTextContent(/Call Scott|call scott/);
+    expect(screen.queryByLabelText("Title")).not.toBeInTheDocument();
+
+    // Moving to another note closes these details and opens that one's.
+    await user.click(
+      screen.getByText("Wed, Dec 16", { exact: false }).closest("li") as HTMLElement,
+    );
+    await waitFor(() =>
+      expect(screen.getAllByRole("group", { name: "Note details" })).toHaveLength(1),
+    );
+    expect(selected()).toHaveTextContent("Second");
+  });
+
+  it("toggles done with space and x on the selected note", async () => {
+    const user = userEvent.setup();
+    const { setStatus } = setup([note("a", { title: "First" }), note("b", { title: "Second" })]);
+    await screen.findByText("First");
 
     await user.keyboard(" ");
+    expect(setStatus).not.toHaveBeenCalled();
+
+    await user.keyboard("jj ");
     expect(setStatus).toHaveBeenLastCalledWith("b", "done");
-    await waitFor(() => expect(screen.getByText("Second").closest("li")).toHaveClass("note-done"));
+    await waitFor(() => expect(row("Second")).toHaveClass("note-done"));
 
     // Done notes sink to the bottom; the selection follows the note.
     expect(selected()).toHaveTextContent("Second");
     await user.keyboard("x");
     expect(setStatus).toHaveBeenLastCalledWith("b", "open");
-    await waitFor(() =>
-      expect(screen.getByText("Second").closest("li")).not.toHaveClass("note-done"),
-    );
+    await waitFor(() => expect(row("Second")).not.toHaveClass("note-done"));
   });
 
-  it("toggles with the checkbox", async () => {
+  it("toggles with the custom done control by click and by keyboard", async () => {
     const user = userEvent.setup();
     const { setStatus } = setup([note("a", { title: "First" })]);
-    await user.click(await screen.findByRole("checkbox", { name: "Mark done" }));
+    const control = await screen.findByRole("checkbox", { name: "Mark done" });
+    expect(control.tagName).toBe("BUTTON");
+    expect(control).not.toBeChecked();
+
+    await user.click(control);
     expect(setStatus).toHaveBeenCalledWith("a", "done");
     expect(await screen.findByRole("checkbox", { name: "Reopen" })).toBeChecked();
+    // A click on the box neither selects the note nor opens its details.
+    expect(selected()).toBeUndefined();
+    expect(editor()).not.toBeInTheDocument();
+
+    // Tab to it and press Space: it toggles once.
+    (document.activeElement as HTMLElement | null)?.blur();
+    await user.tab();
+    expect(screen.getByRole("checkbox", { name: "Reopen" })).toHaveFocus();
+    await user.keyboard(" ");
+    expect(setStatus).toHaveBeenCalledTimes(2);
+    expect(setStatus).toHaveBeenLastCalledWith("a", "open");
+    expect(await screen.findByRole("checkbox", { name: "Mark done" })).not.toBeChecked();
   });
 
-  it("edits the title with Enter, keeping the raw text as a tooltip", async () => {
+  it("edits the title in place from Enter, keeping the raw text untouched", async () => {
     const user = userEvent.setup();
-    const { setTitle, setStatus } = setup([
+    const { setDetails, setStatus } = setup([
       note("a", { title: "Call Scott", raw_text: "call scott 3:30" }),
     ]);
     await screen.findByText("Call Scott");
 
     await user.keyboard("{Enter}");
-    const input = screen.getByRole("textbox", { name: "Edit title" });
+    const input = await screen.findByLabelText("Title");
     expect(input).toHaveValue("Call Scott");
-    expect(input).toHaveFocus();
+    await waitFor(() => expect(input).toHaveFocus());
+    // The caret goes to the end; the text is not all selected.
+    expect(input).toHaveProperty("selectionStart", "Call Scott".length);
+    expect(input).toHaveProperty("selectionEnd", "Call Scott".length);
+    // In place: the field sits in the row, not in the details below it.
+    expect(input.closest(".note-row")).not.toBeNull();
+    expect(screen.queryByText("Call Scott", { selector: ".note-text" })).toBeNull();
 
     // Typing doesn't trigger list shortcuts (x, j, space).
     await user.clear(input);
     await user.type(input, "Call Scott about the x offer{Enter}");
-    expect(setTitle).toHaveBeenCalledWith("a", "Call Scott about the x offer");
+    expect(setDetails).toHaveBeenCalledWith("a", { title: "Call Scott about the x offer" });
     expect(setStatus).not.toHaveBeenCalled();
-    const text = await screen.findByText("Call Scott about the x offer");
+    expect(input).not.toBeInTheDocument();
+    const text = await screen.findByText("Call Scott about the x offer", {
+      selector: ".note-text",
+    });
     expect(text).toHaveAttribute("title", "call scott 3:30");
+    expect(selected()).toHaveTextContent("Call Scott about the x offer");
   });
 
-  it("cancels an edit with Escape and ignores blank titles", async () => {
+  it("reverts with Escape and keeps the old title when the field is blank", async () => {
     const user = userEvent.setup();
-    const { setTitle } = setup([note("a", { title: "Call Scott" })]);
+    const { setDetails } = setup([note("a", { title: "Call Scott" })]);
     await screen.findByText("Call Scott");
 
     await user.keyboard("e");
-    await user.type(screen.getByRole("textbox", { name: "Edit title" }), " now{Escape}");
-    expect(screen.queryByRole("textbox", { name: "Edit title" })).not.toBeInTheDocument();
-    expect(screen.getByText("Call Scott")).toBeInTheDocument();
+    await user.type(await screen.findByLabelText("Title"), " now{Escape}");
+    expect(screen.queryByLabelText("Title")).not.toBeInTheDocument();
+    expect(screen.getByText("Call Scott", { selector: ".note-text" })).toBeInTheDocument();
+    // The details stay open; a second Escape closes them.
+    expect(editor()).toBeInTheDocument();
 
-    await user.keyboard("e");
-    await user.clear(screen.getByRole("textbox", { name: "Edit title" }));
+    await user.click(screen.getByText("Call Scott"));
+    await user.clear(screen.getByLabelText("Title"));
     await user.keyboard("{Enter}");
-    expect(setTitle).not.toHaveBeenCalled();
-    expect(screen.getByText("Call Scott")).toBeInTheDocument();
+    expect(setDetails).not.toHaveBeenCalled();
+    expect(screen.getByText("Call Scott", { selector: ".note-text" })).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(editor()).not.toBeInTheDocument());
   });
 
-  it("edits on a single click and saves on blur", async () => {
+  it("edits the title on a single click and saves when moving to another note", async () => {
     const user = userEvent.setup();
-    const { setTitle } = setup([note("a", { title: "First" }), note("b", { title: "Second" })]);
+    const { setDetails } = setup([note("a", { title: "First" }), note("b", { title: "Second" })]);
     await user.click(await screen.findByText("First"));
-    await user.type(screen.getByRole("textbox", { name: "Edit title" }), "!");
+    const input = screen.getByLabelText("Title");
+    await waitFor(() => expect(input).toHaveFocus());
+    expect((input as HTMLInputElement).selectionStart).toBe(
+      (input as HTMLInputElement).selectionEnd,
+    );
+    await user.type(input, "!");
     await user.click(screen.getByText("Second"));
-    expect(setTitle).toHaveBeenCalledWith("a", "First!");
+    expect(setDetails).toHaveBeenCalledWith("a", { title: "First!" });
+    expect(await screen.findByText("First!", { selector: ".note-text" })).toBeInTheDocument();
+  });
+
+  it("saves a date and time as an exact instant in the user's zone, and clears it", async () => {
+    const user = userEvent.setup();
+    const { setDetails, current } = setup([note("a", { title: "Call Scott" })]);
+    await screen.findByText("Call Scott");
+    await user.click(row("Call Scott") as HTMLElement);
+    const panel = within(editor() as HTMLElement);
+    // No time until there is a date.
+    expect(panel.queryByLabelText("Time")).not.toBeInTheDocument();
+
+    const date = panel.getByLabelText("Date");
+    fireEvent.change(date, { target: { value: "2026-12-18" } });
+    fireEvent.blur(date);
+    expect(setDetails).toHaveBeenLastCalledWith("a", {
+      due: { due: "2026-12-18T17:00:00.000Z", due_confidence: "fuzzy" },
+    });
+
+    const time = await panel.findByLabelText("Time");
+    fireEvent.change(time, { target: { value: "15:30" } });
+    fireEvent.blur(time);
+    expect(setDetails).toHaveBeenLastCalledWith("a", {
+      due: { due: "2026-12-18T23:30:00.000Z", due_confidence: "exact" },
+    });
+    expect(await screen.findByText("Fri, Dec 18, 3:30 PM")).toBeInTheDocument();
+    expect(current()[0]).toMatchObject({ raw_text: "raw a", due_confidence: "exact" });
+
+    await user.click(panel.getByRole("button", { name: "Clear date" }));
+    expect(setDetails).toHaveBeenLastCalledWith("a", { due: null });
+    await waitFor(() => expect(screen.queryByText(/Dec 18/)).not.toBeInTheDocument());
+    expect(current()[0]).toMatchObject({ due: null, due_confidence: "none" });
+  });
+
+  it("moves a note to the domain picked in the details, right away", async () => {
+    const user = userEvent.setup();
+    const { setDetails } = setup([
+      note("a", { title: null, domain: null, enrichment_status: "pending", raw_text: "call mom" }),
+    ]);
+    await user.click(await screen.findByText("call mom"));
+    await user.selectOptions(screen.getByLabelText("Domain"), "personal");
+    expect(setDetails).toHaveBeenCalledWith("a", { domain: "personal" });
+    await waitFor(() =>
+      expect(screen.getByRole("listbox").getAttribute("aria-labelledby")).toBe("group-personal"),
+    );
   });
 
   it("reloads when notes change elsewhere and unsubscribes on unmount", async () => {
@@ -194,47 +334,69 @@ describe("MainWindow", () => {
     expect(unsubscribe).toHaveBeenCalled();
   });
 
+  it("updates an open, untouched editor when enrichment fills the note in", async () => {
+    const user = userEvent.setup();
+    const { replace } = setup([
+      note("a", { domain: null, title: null, enrichment_status: "pending", raw_text: "call mom" }),
+    ]);
+    await screen.findByText("call mom");
+    await user.click(row("call mom") as HTMLElement);
+    replace([note("a", { domain: "personal", title: "Call mom", raw_text: "call mom" })]);
+    await waitFor(() => expect(screen.getByLabelText("Domain")).toHaveValue("personal"));
+    expect(screen.getByText("Call mom", { selector: ".note-text" })).toBeInTheDocument();
+  });
+
   it("shows an error when loading fails", async () => {
-    render(
-      <MainWindow
-        loadNotes={() => Promise.reject(new Error("database is locked"))}
-        setStatus={async () => {}}
-        setTitle={async () => {}}
-        onNotesChanged={() => () => {}}
-      />,
-    );
+    setup([], { loadNotes: () => Promise.reject(new Error("database is locked")) });
     expect(await screen.findByRole("alert")).toHaveTextContent("database is locked");
   });
 
-  it("shows the configured hotkey and opens settings from the gear or Ctrl+,", async () => {
+  it("shows settings in the window from the gear, Ctrl+, and the tray, and fades back", async () => {
     const user = userEvent.setup();
-    const openSettings = vi.fn();
-    render(
-      <MainWindow
-        loadNotes={async () => []}
-        setStatus={async () => {}}
-        setTitle={async () => {}}
-        onNotesChanged={() => () => {}}
-        hotkey="CmdOrCtrl+Alt+KeyN"
-        openSettings={openSettings}
-      />,
-    );
+    let requestSettings: () => void = () => {};
+    setup([note("a", { title: "First" })], {
+      hotkey: "CmdOrCtrl+Alt+KeyN",
+      renderSettings: () => <p>the settings form</p>,
+      onSettingsRequested: (cb) => {
+        requestSettings = cb;
+        return () => {};
+      },
+    });
     expect(await screen.findByText("Ctrl+Alt+N")).toBeInTheDocument();
+    const list = screen.getByRole("main");
+
     await user.click(screen.getByRole("button", { name: "Settings" }));
+    const dialog = screen.getByRole("dialog", { name: "Settings" });
+    expect(within(dialog).getByText("the settings form")).toBeInTheDocument();
+    expect(list).toHaveAttribute("inert");
+    // List keys are off while settings show.
+    await user.keyboard("j");
+    expect(selected()).toBeUndefined();
+
+    await user.click(within(dialog).getByRole("button", { name: "Done" }));
+    expect(dialog).toHaveClass("is-leaving");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(list).not.toHaveAttribute("inert");
+
     await user.keyboard("{Control>},{/Control}");
-    expect(openSettings).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    act(() => requestSettings());
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeInTheDocument();
+  });
+
+  it("closes the editor when settings open", async () => {
+    const user = userEvent.setup();
+    setup([note("a", { title: "First" })], { renderSettings: () => <p>form</p> });
+    await user.click(await screen.findByText("First"));
+    await user.keyboard("{Control>},{/Control}");
+    expect(selected()).toBeUndefined();
   });
 
   it("points to settings when no hotkey is registered", async () => {
-    render(
-      <MainWindow
-        loadNotes={async () => []}
-        setStatus={async () => {}}
-        setTitle={async () => {}}
-        onNotesChanged={() => () => {}}
-        hotkey={null}
-      />,
-    );
+    setup([], { hotkey: null });
     expect(await screen.findByText(/Pick a capture shortcut in Settings/)).toBeInTheDocument();
   });
 });

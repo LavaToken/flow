@@ -5,14 +5,13 @@ import {
   launchAtLogin,
   loadLlmEnv,
   notifySettingsChanged,
-  onSettingsShown,
   saveSettings,
   setApiKey,
   setCaptureHotkey,
   setLaunchAtLogin,
   suspendCaptureHotkey,
 } from "./bridge";
-import { SettingsWindow, type SettingsSnapshot } from "./SettingsWindow";
+import { SettingsView, type SettingsSnapshot } from "./SettingsView";
 
 async function load(): Promise<SettingsSnapshot> {
   const [llmEnv, hotkey, login] = await Promise.all([
@@ -35,10 +34,10 @@ async function listModels(): Promise<string[]> {
   return preferred ? [preferred, ...chat.filter((m) => m !== preferred)] : chat;
 }
 
-/** The settings window wired to Tauri. */
+/** The settings form wired to Tauri, shown inside the main window. */
 export default function SettingsApp() {
   return (
-    <SettingsWindow
+    <SettingsView
       load={load}
       saveSettings={saveSettings}
       setApiKey={setApiKey}
@@ -47,7 +46,6 @@ export default function SettingsApp() {
       suspendHotkey={suspendCaptureHotkey}
       setLaunchAtLogin={setLaunchAtLogin}
       notifyChanged={notifySettingsChanged}
-      onShown={onSettingsShown}
       listModels={listModels}
     />
   );
