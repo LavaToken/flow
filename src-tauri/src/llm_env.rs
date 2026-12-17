@@ -1,6 +1,6 @@
 //! Hands the LLM provider settings to the webview, which cannot read the
 //! process environment or files: `FLOW_LLM_*` environment variables and a
-//! `.env.local` file (the same sources as `npm run parse`), plus the app's
+//! `.env.local` file (debug builds only; the same sources as `npm run parse`), plus the app's
 //! `settings.json` and the API keys saved in the OS keychain.
 
 use std::collections::HashMap;
@@ -30,8 +30,11 @@ pub struct LlmEnv {
 pub fn llm_env<R: Runtime>(app: AppHandle<R>) -> LlmEnv {
     LlmEnv {
         env: filter_env(std::env::vars()),
+        // `.env.local` is a developer convenience: a release build ignores it, so a
+        // stray file in whatever folder the app was started from can't redirect it.
         dotenv: std::env::current_dir()
             .ok()
+            .filter(|_| cfg!(debug_assertions))
             .and_then(|dir| find_dotenv(&dir))
             .and_then(|path| match std::fs::read_to_string(&path) {
                 Ok(text) => Some(text),
