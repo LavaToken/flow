@@ -62,14 +62,27 @@ function words(query: string): string[] {
 }
 
 /**
- * Whether every word of `query` appears in the note's title or what was
- * typed (case-insensitive). An empty query matches everything.
+ * Whether every word of `query` appears in the note's title, what was typed or
+ * `extra` (its thread's text), case-insensitive. An empty query matches everything.
  */
-export function matchesQuery(note: Note, query: string): boolean {
+export function matchesQuery(note: Note, query: string, extra = ""): boolean {
   const wanted = words(query);
   if (wanted.length === 0) return true;
-  const text = `${note.title ?? ""}\n${note.raw_text}`.toLowerCase();
+  const text = `${note.title ?? ""}\n${note.raw_text}\n${extra}`.toLowerCase();
   return wanted.every((w) => text.includes(w));
+}
+
+/**
+ * The first line of `extra` (a thread's text) holding a word of `query`, when
+ * the note's own title and text don't match it alone: shown under the row so
+ * the user sees why it matched. Null otherwise.
+ */
+export function threadSnippet(note: Note, query: string, extra: string): string | null {
+  const wanted = words(query);
+  if (wanted.length === 0 || extra === "" || matchesQuery(note, query)) return null;
+  return (
+    extra.split("\n").find((line) => wanted.some((w) => line.toLowerCase().includes(w))) ?? null
+  );
 }
 
 export interface ListFilter {
@@ -77,10 +90,17 @@ export interface ListFilter {
   filter: QuickFilter | null;
 }
 
-export function filterNotes(notes: Note[], list: ListFilter, now: Date, tz: string): Note[] {
+/** `threadText` gives a note's thread text, so search covers threads too. */
+export function filterNotes(
+  notes: Note[],
+  list: ListFilter,
+  now: Date,
+  tz: string,
+  threadText: (id: string) => string = () => "",
+): Note[] {
   return notes.filter(
     (n) =>
-      matchesQuery(n, list.query) &&
+      matchesQuery(n, list.query, threadText(n.id)) &&
       (list.filter === null || matchesFilter(n, list.filter, now, tz)),
   );
 }

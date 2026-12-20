@@ -22,6 +22,7 @@ import { notifyNoteSaved, notifyNotesChanged } from "../capture/bridge";
 import { createDataActions } from "../data/actions";
 import { backupInfo, openBackups, revealPath, saveExport, writeBackup } from "../data/bridge";
 import { createNotesRepository } from "../db/notes";
+import { createThreadsRepository } from "../db/threads";
 import { tauriDriver } from "../db/tauriDriver";
 import { SettingsView, type SettingsSnapshot } from "./SettingsView";
 
@@ -33,9 +34,12 @@ const notifications = {
 };
 
 const notes = createNotesRepository(tauriDriver);
+const threads = createThreadsRepository(tauriDriver);
 const actions = createDataActions({
   listNotes: () => notes.list(),
   importNotes: (incoming) => notes.importNotes(incoming),
+  listThreads: () => threads.list(),
+  importThreads: (incoming) => threads.importThreads(incoming),
   writeBackup,
   saveExport,
   onImported: (added) => {

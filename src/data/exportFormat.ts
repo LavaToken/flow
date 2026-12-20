@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { DOMAINS, DUE_CONFIDENCES, RECURRENCES, URGENCIES, type Note } from "../domain/note";
+import type { Thread } from "../domain/thread";
 import { zonedWallClock } from "../domain/time";
 
 /**
@@ -32,19 +33,30 @@ const NoteSchema = z.object({
   snoozed_until: iso.nullable().default(null),
 });
 
+const ThreadSchema = z.object({
+  note_id: z.string().min(1),
+  body: z.string(),
+  created_at: iso,
+  updated_at: iso,
+  prompted_at: iso.nullable().default(null),
+});
+
 const ExportSchema = z.object({
   app: z.literal("flow"),
   version: z.number().int().max(EXPORT_VERSION),
   notes: z.array(NoteSchema),
+  // Added after the first export (older files have none; older flows ignore it).
+  threads: z.array(ThreadSchema).default([]),
 });
 
-/** Every note as pretty JSON, with when it was made. */
-export function toJson(notes: readonly Note[], now: Date): string {
+/** Every note (and thread) as pretty JSON, with when it was made. */
+export function toJson(notes: readonly Note[], now: Date, threads: readonly Thread[] = []): string {
   const doc = {
     app: "flow",
     version: EXPORT_VERSION,
     exported_at: now.toISOString(),
     notes,
+    ...(threads.length > 0 ? { threads } : {}),
   };
   return `${JSON.stringify(doc, null, 2)}\n`;
 }
@@ -82,11 +94,16 @@ export function toCsv(notes: readonly Note[]): string {
   return `${rows.join("\r\n")}\r\n`;
 }
 
-/**
- * The notes in a flow JSON export or backup. Throws a readable error for
- * anything else (other files, a newer flow's format, bad fields).
- */
+/** The notes in a flow JSON export or backup (see parseExportData). */
 export function parseExport(text: string): Note[] {
+  return parseExportData(text).notes;
+}
+
+/**
+ * The notes and threads in a flow JSON export or backup. Throws a readable
+ * error for anything else (other files, a newer flow's format, bad fields).
+ */
+export function parseExportData(text: string): { notes: Note[]; threads: Thread[] } {
   let json: unknown;
   try {
     json = JSON.parse(text);
@@ -102,7 +119,7 @@ export function parseExport(text: string): Note[] {
     const where = issue ? ` (${issue.path.join(".")}: ${issue.message})` : "";
     throw new Error(`That file isn't a flow export${where}.`);
   }
-  return parsed.data.notes;
+  return { notes: parsed.data.notes, threads: parsed.data.threads };
 }
 
 const pad = (n: number, width = 2) => String(n).padStart(width, "0");

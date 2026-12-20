@@ -1,7 +1,8 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Note, NoteStatus } from "../domain/note";
+import type { Thread } from "../domain/thread";
 import { MINI_TICK_MS, MiniWindow, type MiniWindowProps } from "./MiniWindow";
 
 const NOW = new Date("2026-12-16T18:00:00.000Z");
@@ -168,5 +169,49 @@ describe("MiniWindow", () => {
     expect(screen.getByText(/^Overdue · /)).toBeInTheDocument();
     // Redrawn from the clock alone: no extra loads.
     expect(loadNotes.mock.calls.length).toBe(loads);
+  });
+
+  describe("threads", () => {
+    beforeAll(() => {
+      Element.prototype.scrollIntoView = vi.fn();
+    });
+
+    const thread = (body: string): Thread => ({
+      note_id: "a",
+      body,
+      created_at: NOW.toISOString(),
+      updated_at: NOW.toISOString(),
+      prompted_at: null,
+    });
+
+    it("opens a note's thread to step through, tick and leave", async () => {
+      const user = userEvent.setup();
+      const saveThread = vi.fn(async () => {});
+      setup([note("a", { title: "Meeting with Sam" }), note("b")], {
+        loadThreads: async () => [thread("# Questions\n- budget?\n- [ ] timeline\n# Notes\n-")],
+        saveThread,
+      });
+      await user.click(
+        await screen.findByRole("button", { name: "Open the thread of Meeting with Sam" }),
+      );
+      const list = screen.getByRole("list", { name: "Thread" });
+      const current = () => list.querySelector('[aria-current="true"]')?.textContent;
+      expect(current()).toBe("budget?");
+      await user.keyboard("{ArrowDown}");
+      expect(current()).toBe("timeline");
+      await user.keyboard(" ");
+      expect(saveThread).toHaveBeenCalledWith(
+        "a",
+        "# Questions\n- budget?\n- [x] timeline\n# Notes\n-",
+      );
+      await user.keyboard("{Escape}");
+      expect(screen.getByRole("list", { name: "Most relevant notes" })).toBeInTheDocument();
+    });
+
+    it("shows no thread button for notes without one", async () => {
+      setup([note("a")], { loadThreads: async () => [thread("# Agenda\n-")] });
+      await screen.findByText("Title a");
+      expect(screen.queryByRole("button", { name: /Open the thread/ })).not.toBeInTheDocument();
+    });
   });
 });

@@ -11,7 +11,11 @@ import {
 import type { NoteDetails } from "../db/notes";
 import { RECURRENCE_LABELS, type Note, type NoteStatus } from "../domain/note";
 import { formatSnooze, snoozedUntil, snoozeUntil, type SnoozeOption } from "../domain/snooze";
+import type { Thread } from "../domain/thread";
 import { DIGEST_ID } from "../notifications/digest";
+import { plainText } from "../threads/blocks";
+import { checkCounts, linkParents, shouldPromptNotes, threadsByNote } from "../threads/summary";
+import "../threads/threads.css";
 import { DEFAULT_HOTKEY, formatHotkey } from "../settings/hotkey";
 import {
   applyDetails,
@@ -24,12 +28,13 @@ import {
 } from "./details";
 import { ARCHIVE_DELAY_MS, archivedNotes } from "./archive";
 import { ArchiveView } from "./ArchiveView";
-import { filterCounts, filterNotes, type QuickFilter } from "./filters";
+import { filterCounts, filterNotes, threadSnippet, type QuickFilter } from "./filters";
 import { dueLabel, groupNotes, isUnsorted, noteLabel } from "./groups";
 import { LEAVE_MS, prefersReducedMotion, usePresence } from "./motion";
 import { NewNote } from "./NewNote";
 import { DoneControl } from "./DoneControl";
 import { NotePanel } from "./NotePanel";
+import { ThreadLayer } from "./ThreadLayer";
 import { SearchBar } from "./SearchBar";
 import { UNDO_TOAST_MS, useUndo, type UndoEntry } from "./undo";
 import { UndoToast } from "./UndoToast";
@@ -78,6 +83,20 @@ export interface MainWindowProps {
    * unsubscribe function. The note is selected, with its details open.
    */
   onOpenNoteRequested?: (callback: (id: string) => void) => () => void;
+  /**
+   * Every thread (the notes page behind a reminder). Without it there are no
+   * threads: no "+" on hover, no thread page.
+   */
+  loadThreads?: () => Promise<Thread[]>;
+  /** Saves a thread's body (a blank body removes it). */
+  saveThread?: (noteId: string, body: string) => Promise<void>;
+  /** Records that the "Add notes?" prompt after an event was acted on. */
+  markPrompted?: (noteId: string) => Promise<void>;
+  /**
+   * Saves a plain reminder (a thread checkbox that names a date); resolves to
+   * its id. Without it, thread checkboxes stay checklist items.
+   */
+  createNote?: (text: string) => Promise<{ id: string }>;
 }
 
 interface Draft {
@@ -117,6 +136,10 @@ export function MainWindow({
   onSettingsRequested,
   cropOut,
   onOpenNoteRequested,
+  loadThreads,
+  saveThread,
+  markPrompted,
+  createNote,
 }: MainWindowProps) {
   const shortcut = hotkey === null ? null : formatHotkey(hotkey);
   const tz = timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -156,7 +179,13 @@ export function MainWindow({
   const settings = usePresence(settingsOpen);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const archive = usePresence(archiveOpen);
-  const layerOpen = settingsOpen || archiveOpen;
+  /** The thread page shown over the list, if any. `focusNotes`: opened from "Add notes?". */
+  const [threadOpen, setThreadOpen] = useState<{ id: string; focusNotes: boolean } | null>(null);
+  const threadPresence = usePresence(threadOpen !== null);
+  /** The last thread opened: kept while the page fades out. */
+  const [threadShown, setThreadShown] = useState<{ id: string; focusNotes: boolean } | null>(null);
+  const layerOpen = settingsOpen || archiveOpen || threadOpen !== null;
+  const [threads, setThreads] = useState<Thread[]>([]);
 
   /**
    * Notes ticked moments ago, still shown in the list. `leaving`: playing the
@@ -210,10 +239,22 @@ export function MainWindow({
     [loadNotes, setNotes, setDraft, tz],
   );
 
+  const reloadThreads = useCallback(
+    () =>
+      loadThreads?.().then(setThreads, (err: unknown) => {
+        setError(`Couldn't load threads: ${message(err)}`);
+      }) ?? Promise.resolve(),
+    [loadThreads],
+  );
+
   useEffect(() => {
     void reload();
-    return onNotesChanged(() => void reload());
-  }, [reload, onNotesChanged]);
+    void reloadThreads();
+    return onNotesChanged(() => {
+      void reload();
+      void reloadThreads();
+    });
+  }, [reload, reloadThreads, onNotesChanged]);
 
   /** Writes `details` to `note` (shown at once), with undo. Returns the note as saved. */
   const saveDetails = useCallback(
@@ -332,9 +373,17 @@ export function MainWindow({
     () => archivedNotes((notes ?? []).filter((n) => !lingering.has(n.id) && !deleting.has(n.id))),
     [notes, lingering, deleting],
   );
+  /** Threads with something written in them, by note id. */
+  const withContent = useMemo(() => threadsByNote(threads), [threads]);
+  const threadById = useMemo(() => new Map(threads.map((t) => [t.note_id, t])), [threads]);
+  const threadText = useMemo(
+    () => new Map([...withContent].map(([id, t]) => [id, plainText(t.body)])),
+    [withContent],
+  );
+  const parents = useMemo(() => linkParents(threads), [threads]);
   const shown = useMemo(
-    () => filterNotes(visible, { query, filter }, new Date(), tz),
-    [visible, query, filter, tz],
+    () => filterNotes(visible, { query, filter }, new Date(), tz, (id) => threadText.get(id) ?? ""),
+    [visible, query, filter, tz, threadText],
   );
   const counts = useMemo(() => filterCounts(visible, new Date(), tz), [visible, tz]);
   const searching = query.trim() !== "" || filter !== null;
@@ -490,11 +539,57 @@ export function MainWindow({
   }, [select]);
   const hideArchive = useCallback(() => setArchiveOpen(false), []);
 
+  const openThread = useCallback(
+    (note: Note, focusNotes = false) => {
+      if (!loadThreads) return;
+      select(null);
+      setSettingsOpen(false);
+      setArchiveOpen(false);
+      setThreadOpen({ id: note.id, focusNotes });
+      setThreadShown({ id: note.id, focusNotes });
+      if (focusNotes && markPrompted) {
+        void markPrompted(note.id).then(reloadThreads, (err: unknown) => {
+          setError(`Couldn't save: ${message(err)}`);
+        });
+      }
+    },
+    [loadThreads, select, markPrompted, reloadThreads],
+  );
+  const hideThread = useCallback(() => {
+    setThreadOpen(null);
+    // The page saved on close; show its indicator and preview.
+    setTimeout(() => void reloadThreads(), 50);
+  }, [reloadThreads]);
+  const dismissPrompt = useCallback(
+    (note: Note) => {
+      if (!markPrompted) return;
+      void markPrompted(note.id).then(reloadThreads, (err: unknown) => {
+        setError(`Couldn't save: ${message(err)}`);
+      });
+    },
+    [markPrompted, reloadThreads],
+  );
+  const statusOf = useCallback(
+    (id: string) => notesRef.current?.find((n) => n.id === id)?.status ?? null,
+    [],
+  );
+  const createReminder = useCallback(
+    async (text: string) => {
+      if (!createNote) throw new Error("Reminders can't be made here.");
+      const note = await createNote(text);
+      await reload();
+      return note.id;
+    },
+    [createNote, reload],
+  );
+  const threadPageError = useCallback((text: string) => setError(text), []);
+
   useEffect(() => {
     if (!onOpenNoteRequested) return;
     return onOpenNoteRequested((id) => {
       setSettingsOpen(false);
       setArchiveOpen(false);
+      setThreadOpen(null);
       if (id === DIGEST_ID) {
         // The daily digest: show what's due today.
         select(null);
@@ -525,7 +620,7 @@ export function MainWindow({
       }
       if (event.key === "f" && (event.metaKey || event.ctrlKey) && !event.altKey) {
         event.preventDefault();
-        if (settingsOpen) return;
+        if (settingsOpen || threadOpen) return;
         const field = archiveOpen ? archiveSearchRef.current : searchRef.current;
         field?.focus();
         field?.select();
@@ -546,7 +641,8 @@ export function MainWindow({
       if (layerOpen) {
         if (event.key === "Escape" && !modified) {
           event.preventDefault();
-          if (settingsOpen) hideSettings();
+          if (threadOpen) hideThread();
+          else if (settingsOpen) hideSettings();
           else hideArchive();
         }
         return;
@@ -607,6 +703,10 @@ export function MainWindow({
           if (!selected) return;
           select(null);
           break;
+        case "t":
+          if (!selected || !loadThreads) return;
+          openThread(selected);
+          break;
         default:
           return;
       }
@@ -629,6 +729,10 @@ export function MainWindow({
     hideSettings,
     hideArchive,
     undoLast,
+    threadOpen,
+    hideThread,
+    openThread,
+    loadThreads,
   ]);
 
   // A search or filter that hides the selected note closes its details.
@@ -652,6 +756,18 @@ export function MainWindow({
   useEffect(() => {
     if (archiveOpen) archiveRef.current?.focus();
   }, [archiveOpen]);
+
+  /** The thread's indicator: open checkboxes, or null when it has no thread. */
+  function threadSummary(thread: Thread | undefined): RowThread | null {
+    return thread ? checkCounts(thread.body) : null;
+  }
+  /** The reminder whose thread made this one (a checkbox), to jump back to it. */
+  function parentOf(id: string): { label: string; open: () => void } | null {
+    const parentId = parents.get(id);
+    const parent = parentId ? notes?.find((n) => n.id === parentId) : undefined;
+    if (!parent) return null;
+    return { label: noteLabel(parent), open: () => openThread(parent) };
+  }
 
   function onBackgroundClick(event: ReactMouseEvent) {
     if (event.target === event.currentTarget) select(null);
@@ -769,6 +885,17 @@ export function MainWindow({
                   }
                   snoozedLabel={snoozeLabel(note)}
                   onSnooze={(option) => snooze(note, option)}
+                  {...(loadThreads
+                    ? {
+                        thread: threadSummary(withContent.get(note.id)),
+                        onOpenThread: () => openThread(note),
+                        prompt: shouldPromptNotes(note, threadById.get(note.id), new Date()),
+                        onPrompt: () => openThread(note, true),
+                        onDismissPrompt: () => dismissPrompt(note),
+                        snippet: threadSnippet(note, query, threadText.get(note.id) ?? ""),
+                        parent: parentOf(note.id),
+                      }
+                    : {})}
                   onSelect={() => select(note.id)}
                   onEditTitle={(caret) => editTitle(note, caret)}
                   onFinishTitle={finishTitle}
@@ -787,6 +914,12 @@ export function MainWindow({
             <footer className="notes-help">
               <kbd>↑</kbd> <kbd>↓</kbd> move · <kbd>space</kbd> done / reopen · <kbd>enter</kbd>{" "}
               edit · <kbd>esc</kbd> close
+              {loadThreads && (
+                <>
+                  {" "}
+                  · <kbd>t</kbd> thread
+                </>
+              )}
               {addNote && (
                 <>
                   {" "}
@@ -845,6 +978,29 @@ export function MainWindow({
           />
         </div>
       )}
+      {threadShown && threadPresence.mounted && (
+        <ThreadLayer
+          key={threadShown.id}
+          note={(notes ?? []).find((n) => n.id === threadShown.id)}
+          thread={threadById.get(threadShown.id)}
+          focusNotes={threadShown.focusNotes}
+          leaving={threadPresence.leaving}
+          due={(() => {
+            const note = (notes ?? []).find((n) => n.id === threadShown.id);
+            return note ? (dueLabel(note, new Date(), tz)?.text ?? null) : null;
+          })()}
+          save={(body) => saveThread?.(threadShown.id, body) ?? Promise.resolve()}
+          statusOf={statusOf}
+          onToggleLinked={(id, done) => {
+            const linked = notesRef.current?.find((n) => n.id === id);
+            if (linked && (linked.status === "done") !== done) void toggle(linked);
+          }}
+          {...(createNote ? { createReminder } : {})}
+          onError={threadPageError}
+          onClose={hideThread}
+          tz={tz}
+        />
+      )}
       {history.toast && !settingsOpen && (
         <UndoToast
           key={history.toast.label}
@@ -879,6 +1035,54 @@ interface NoteRowProps {
   /** "3:40 PM" while snoozed, else null. */
   snoozedLabel: string | null;
   onSnooze: (option: SnoozeOption | null) => void;
+  /** Threads are on: the thread's checkbox counts, or null when the note has none. */
+  thread?: RowThread | null;
+  onOpenThread?: () => void;
+  /** Show "Add notes?" (a meeting that just happened). */
+  prompt?: boolean;
+  onPrompt?: () => void;
+  onDismissPrompt?: () => void;
+  /** The thread line a search matched, when the title didn't. */
+  snippet?: string | null;
+  /** The reminder whose thread this one came from. */
+  parent?: { label: string; open: () => void } | null;
+}
+
+/** What a row shows about its thread: open and total checkboxes. */
+export interface RowThread {
+  open: number;
+  total: number;
+}
+
+/** A small button on a row that doesn't take focus from the list or select the row. */
+function RowButton({
+  className,
+  label,
+  title,
+  onClick,
+  children,
+}: {
+  className: string;
+  label: string;
+  title?: string;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      className={className}
+      aria-label={label}
+      title={title ?? label}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick();
+      }}
+    >
+      {children}
+    </button>
+  );
 }
 
 function NoteRow({
@@ -898,6 +1102,13 @@ function NoteRow({
   onRevert,
   snoozedLabel,
   onSnooze,
+  thread,
+  onOpenThread,
+  prompt,
+  onPrompt,
+  onDismissPrompt,
+  snippet,
+  parent,
 }: NoteRowProps) {
   const panel = usePresence(selected);
   const done = note.status === "done";
@@ -971,11 +1182,68 @@ function NoteRow({
             <path d="M3 7.5a5 5 0 0 1 8.6-3.4L13 5.5M13 2.5v3h-3M13 8.5a5 5 0 0 1-8.6 3.4L3 10.5M3 13.5v-3h3" />
           </svg>
         )}
+        {parent && (
+          <RowButton
+            className="note-parent"
+            label={`From the thread of ${parent.label}`}
+            onClick={parent.open}
+          >
+            ↳ {parent.label}
+          </RowButton>
+        )}
+        {prompt && onPrompt && (
+          <span className="note-prompt">
+            <RowButton className="note-prompt-open" label="Add notes" onClick={onPrompt}>
+              Add notes?
+            </RowButton>
+            {onDismissPrompt && (
+              <RowButton className="note-prompt-dismiss" label="Not now" onClick={onDismissPrompt}>
+                ×
+              </RowButton>
+            )}
+          </span>
+        )}
         {snoozedLabel && <span className="note-due note-snoozed">Snoozed · {snoozedLabel}</span>}
         {due && !snoozedLabel && (
           <span className={`note-due${due.state ? ` is-${due.state}` : ""}`}>{due.text}</span>
         )}
+        {!done && (
+          <span className="note-actions">
+            {!snoozedLabel && (
+              <RowButton
+                className="note-action"
+                label="Snooze for an hour"
+                onClick={() => onSnooze("1h")}
+              >
+                <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                  <path d="M8 3.5a4.5 4.5 0 1 0 4.5 4.5M9.5 2.5h3l-3 3.5h3" />
+                </svg>
+              </RowButton>
+            )}
+            {onOpenThread && !thread && (
+              <RowButton className="note-action" label="Start a thread" onClick={onOpenThread}>
+                <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                  <path d="M8 3.5v9M3.5 8h9" />
+                </svg>
+              </RowButton>
+            )}
+          </span>
+        )}
+        {/* Last, where "+" was: snooze → thread whether or not one exists yet. */}
+        {thread && onOpenThread && (
+          <RowButton
+            className="note-thread"
+            label={thread.open > 0 ? `Open thread (${thread.open} to do)` : "Open thread"}
+            onClick={onOpenThread}
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+              <path d="M3 4.5h10M3 8h10M3 11.5h6" />
+            </svg>
+            {thread.open > 0 && <span>{thread.open}</span>}
+          </RowButton>
+        )}
       </div>
+      {snippet && <p className="note-snippet">{snippet}</p>}
       {panel.mounted && (
         <NotePanel
           noteId={note.id}

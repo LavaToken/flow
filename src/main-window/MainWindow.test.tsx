@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { NoteDetails } from "../db/notes";
 import type { Note, NoteStatus } from "../domain/note";
+import type { Thread } from "../domain/thread";
 import { applyDetails } from "./details";
 import { MainWindow, type MainWindowProps } from "./MainWindow";
 
@@ -778,6 +779,117 @@ describe("MainWindow", () => {
       setup([note("a", { title: "First" })]);
       await screen.findByText("First");
       expect(screen.queryByRole("textbox", { name: "New note" })).not.toBeInTheDocument();
+    });
+  });
+
+  describe("threads", () => {
+    function thread(noteId: string, body: string, overrides: Partial<Thread> = {}): Thread {
+      return {
+        note_id: noteId,
+        body,
+        created_at: "2026-12-10T00:00:00.000Z",
+        updated_at: "2026-12-10T00:00:00.000Z",
+        prompted_at: null,
+        ...overrides,
+      };
+    }
+
+    function withThreads(threads: Thread[]) {
+      let stored = threads;
+      const loadThreads = vi.fn(async () => stored);
+      const saveThread = vi.fn(async (noteId: string, body: string) => {
+        stored = [...stored.filter((t) => t.note_id !== noteId), thread(noteId, body)];
+      });
+      const markPrompted = vi.fn(async () => {});
+      return { loadThreads, saveThread, markPrompted };
+    }
+
+    it("offers quick actions on each open row: snooze an hour and start a thread", async () => {
+      const user = userEvent.setup();
+      const props = withThreads([]);
+      const { setDetails } = setup([note("a", { title: "Meeting with Sam" })], props);
+      await screen.findByText("Meeting with Sam");
+      await user.click(screen.getByRole("button", { name: "Snooze for an hour" }));
+      expect(setDetails.mock.lastCall?.[0]).toBe("a");
+      expect(typeof setDetails.mock.lastCall?.[1].snoozed_until).toBe("string");
+      expect(screen.getByRole("button", { name: "Start a thread" })).toBeInTheDocument();
+    });
+
+    it("opens a thread page from '+', pre-filled for a meeting, and closes with Escape", async () => {
+      const user = userEvent.setup();
+      const props = withThreads([]);
+      setup([note("a", { title: "Meeting with Sam" })], props);
+      await user.click(await screen.findByRole("button", { name: "Start a thread" }));
+      const page = screen.getByRole("dialog", { name: "Thread: Meeting with Sam" });
+      expect(within(page).getAllByRole("textbox", { name: "Heading" })).toHaveLength(3);
+      await user.keyboard("budget");
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      expect(props.saveThread).toHaveBeenCalledWith(
+        "a",
+        "# Agenda\n- budget\n# Questions\n-\n# Notes\n-",
+      );
+    });
+
+    it("t opens the selected note's thread", async () => {
+      const user = userEvent.setup();
+      setup([note("a", { title: "First" })], withThreads([]));
+      await screen.findByText("First");
+      await user.keyboard("{ArrowDown}t");
+      expect(screen.getByRole("dialog", { name: "Thread: First" })).toBeInTheDocument();
+    });
+
+    it("shows that a thread exists, with its open checkboxes", async () => {
+      setup(
+        [note("a", { title: "Sam" })],
+        withThreads([thread("a", "- [ ] deck\n- [x] room\n- budget")]),
+      );
+      expect(
+        await screen.findByRole("button", { name: "Open thread (1 to do)" }),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Start a thread" })).not.toBeInTheDocument();
+    });
+
+    it("searches thread text and shows the line that matched", async () => {
+      const user = userEvent.setup();
+      setup(
+        [note("a", { title: "Meeting with Sam" }), note("b", { title: "Dentist" })],
+        withThreads([thread("a", "# Questions\n- ask about budget")]),
+      );
+      await screen.findByText("Dentist");
+      await user.type(screen.getByRole("searchbox"), "budget");
+      expect(screen.queryByText("Dentist")).not.toBeInTheDocument();
+      expect(screen.getByText("ask about budget")).toBeInTheDocument();
+    });
+
+    it("asks once for notes after a meeting has happened", async () => {
+      const user = userEvent.setup();
+      const props = withThreads([]);
+      const past = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+      setup([note("a", { title: "Meeting with Sam", due: past, due_confidence: "exact" })], props);
+      await user.click(await screen.findByRole("button", { name: "Add notes" }));
+      expect(props.markPrompted).toHaveBeenCalledWith("a");
+      const page = screen.getByRole("dialog", { name: "Thread: Meeting with Sam" });
+      const lines = within(page).getAllByRole("textbox");
+      expect(document.activeElement).toBe(lines[lines.length - 1]);
+    });
+
+    it("links a reminder made from a checkbox back to its thread", async () => {
+      const user = userEvent.setup();
+      setup(
+        [note("a", { title: "Meeting with Sam" }), note("r", { title: "Send deck" })],
+        withThreads([thread("a", "- [ ] send deck fri <!-- flow:r -->")]),
+      );
+      await user.click(
+        await screen.findByRole("button", { name: "From the thread of Meeting with Sam" }),
+      );
+      expect(screen.getByRole("dialog", { name: "Thread: Meeting with Sam" })).toBeInTheDocument();
+    });
+
+    it("has no thread controls without loadThreads", async () => {
+      setup([note("a", { title: "First" })]);
+      await screen.findByText("First");
+      expect(screen.queryByRole("button", { name: "Start a thread" })).not.toBeInTheDocument();
     });
   });
 });

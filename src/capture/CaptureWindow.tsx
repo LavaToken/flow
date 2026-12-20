@@ -8,6 +8,11 @@ export interface CaptureWindowProps {
   hide: () => Promise<void> | void;
   /** Subscribes to "window was shown"; returns an unsubscribe function. */
   onShown: (callback: () => void) => () => void;
+  /**
+   * The reminder whose thread this text would be added to ("for Sam meeting: …"),
+   * shown in the bar before Enter; null when it would be saved as a note.
+   */
+  threadTarget?: (text: string) => Promise<string | null>;
 }
 
 /** How long the "sent" animation plays after a note is saved, before the bar hides (ms). */
@@ -26,8 +31,26 @@ function replay(el: HTMLElement | null, className: string) {
  * text lifts away and a tick draws in), Escape discards. Clicking outside hides
  * the window too (see capture.rs) and keeps the draft for next time.
  */
-export function CaptureWindow({ save, hide, onShown }: CaptureWindowProps) {
+export function CaptureWindow({ save, hide, onShown, threadTarget }: CaptureWindowProps) {
   const [text, setText] = useState("");
+  const [target, setTarget] = useState<{ text: string; label: string } | null>(null);
+  useEffect(() => {
+    if (!threadTarget || !text.includes(":")) return;
+    let current = true;
+    threadTarget(text).then(
+      (label) => {
+        if (current) setTarget(label === null ? null : { text, label });
+      },
+      () => {
+        if (current) setTarget(null);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [text, threadTarget]);
+  // Only for the text it was worked out for, so it never lingers after edits.
+  const targetLabel = target?.text === text ? target.label : null;
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState(false);
   const saving = useRef(false);
@@ -123,6 +146,10 @@ export function CaptureWindow({ save, hide, onShown }: CaptureWindowProps) {
         <p className="capture-error" role="alert">
           {error}
         </p>
+      ) : targetLabel ? (
+        <span className="capture-thread" title={`Adds a line to the thread of ${targetLabel}`}>
+          ↳ {targetLabel}
+        </span>
       ) : (
         <kbd className="capture-hint" aria-hidden="true">
           return

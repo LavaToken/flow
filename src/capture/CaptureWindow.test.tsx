@@ -75,4 +75,21 @@ describe("CaptureWindow", () => {
     expect(input.closest(".capture")).toHaveClass("is-error");
     expect(input).not.toHaveAttribute("readonly");
   });
+
+  it("says when the text will go to a reminder's thread", async () => {
+    const hide = vi.fn();
+    const threadTarget = vi.fn(async (text: string) =>
+      text.startsWith("for Sam meeting:") ? "Meeting with Sam" : null,
+    );
+    render(
+      <CaptureWindow
+        save={vi.fn().mockResolvedValue(undefined)}
+        hide={hide}
+        onShown={() => () => {}}
+        threadTarget={threadTarget}
+      />,
+    );
+    await userEvent.type(screen.getByRole("textbox"), "for Sam meeting: ask about budget");
+    expect(await screen.findByText("↳ Meeting with Sam")).toBeInTheDocument();
+  });
 });

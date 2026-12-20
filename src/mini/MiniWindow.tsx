@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Note, NoteStatus } from "../domain/note";
+import type { Thread } from "../domain/thread";
+import { checkCounts, threadsByNote } from "../threads/summary";
+import { ThreadReader } from "../threads/ThreadReader";
+import "../threads/threads.css";
 import { nextDueChange, rankNotes } from "../domain/relevance";
 import { formatSnooze, snoozedUntil, snoozeUntil } from "../domain/snooze";
 import { DoneControl } from "../main-window/DoneControl";
@@ -32,6 +36,10 @@ export interface MiniWindowProps {
   timeZone?: string;
   /** Injected for tests. */
   now?: () => Date;
+  /** Every thread. Without it, notes show no thread button. */
+  loadThreads?: () => Promise<Thread[]>;
+  /** Saves a thread after a checkbox was ticked here. */
+  saveThread?: (noteId: string, body: string) => Promise<void>;
 }
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -52,6 +60,8 @@ export function MiniWindow({
   fitHeight,
   timeZone,
   now: clock = () => new Date(),
+  loadThreads,
+  saveThread,
 }: MiniWindowProps) {
   const tz = timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   const clockRef = useRef(clock);
@@ -66,18 +76,24 @@ export function MiniWindow({
   /** Bumped each time the window is shown, to replay the entrance. */
   const [shownCount, setShownCount] = useState(0);
 
+  const [threads, setThreads] = useState<Thread[]>([]);
+  /** The note whose thread is shown instead of the list, if any. */
+  const [threadId, setThreadId] = useState<string | null>(null);
+
   const reload = useCallback(
     () =>
-      loadNotes().then(
-        (loaded) => {
+      Promise.all([loadNotes(), loadThreads?.() ?? Promise.resolve(null)]).then(
+        ([loaded, loadedThreads]) => {
           setNotes(loaded);
+          if (loadedThreads) setThreads(loadedThreads);
           setNow(clockRef.current());
           setError(null);
         },
         (err: unknown) => setError(`Couldn't load notes: ${message(err)}`),
       ),
-    [loadNotes],
+    [loadNotes, loadThreads],
   );
+  const withContent = useMemo(() => threadsByNote(threads), [threads]);
 
   useEffect(() => {
     void reload();
@@ -172,6 +188,68 @@ export function MiniWindow({
     }
   });
 
+  const openNote = threadId ? notes?.find((n) => n.id === threadId) : undefined;
+  const openThread = threadId ? withContent.get(threadId) : undefined;
+  const statusOf = (id: string) => notes?.find((n) => n.id === id)?.status ?? null;
+  const saveBody = (noteId: string, body: string) => {
+    setThreads((prev) => prev.map((t) => (t.note_id === noteId ? { ...t, body } : t)));
+    saveThread?.(noteId, body).catch((err: unknown) => {
+      setError(`Couldn't save the thread: ${message(err)}`);
+    });
+  };
+  const toggleLinked = (id: string, done: boolean) => {
+    setStatus(id, done ? "done" : "open").then(reload, (err: unknown) => {
+      setError(`Couldn't update note: ${message(err)}`);
+    });
+  };
+
+  if (threadId && openNote && openThread) {
+    return (
+      <div ref={rootRef} className="mini">
+        <header className="mini-header" data-tauri-drag-region>
+          <button
+            type="button"
+            className="mini-expand mini-back"
+            aria-label="Back"
+            title="Back to the list"
+            onClick={() => setThreadId(null)}
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+              <path d="M10 3.5 5.5 8l4.5 4.5" />
+            </svg>
+          </button>
+          <h1 className="mini-thread-title" data-tauri-drag-region title={noteLabel(openNote)}>
+            {noteLabel(openNote)}
+          </h1>
+          <button
+            type="button"
+            className="mini-expand"
+            aria-label="Expand"
+            title="Back to the full window"
+            onClick={expand}
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+              <path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9" />
+            </svg>
+          </button>
+        </header>
+        {error && (
+          <p className="mini-error" role="alert">
+            {error}
+          </p>
+        )}
+        <ThreadReader
+          key={threadId}
+          body={openThread.body}
+          statusOf={statusOf}
+          save={(body) => saveBody(threadId, body)}
+          onToggleLinked={toggleLinked}
+          onBack={() => setThreadId(null)}
+        />
+      </div>
+    );
+  }
+
   return (
     <div ref={rootRef} className="mini">
       <header className="mini-header" data-tauri-drag-region>
@@ -233,6 +311,23 @@ export function MiniWindow({
                     <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
                       <path d="M8 3.5a4.5 4.5 0 1 0 4.5 4.5M9.5 2.5h3l-3 3.5h3" />
                     </svg>
+                  </button>
+                )}
+                {withContent.has(note.id) && !state && (
+                  <button
+                    type="button"
+                    className="mini-thread-open"
+                    aria-label={`Open the thread of ${noteLabel(note)}`}
+                    title="Open thread"
+                    onClick={() => setThreadId(note.id)}
+                  >
+                    <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                      <path d="M3 4.5h10M3 8h10M3 11.5h6" />
+                    </svg>
+                    {(() => {
+                      const open = checkCounts(withContent.get(note.id)?.body ?? "").open;
+                      return open > 0 ? <span>{open}</span> : null;
+                    })()}
                   </button>
                 )}
               </li>
