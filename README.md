@@ -47,8 +47,8 @@ Without a model, notes are still saved; they wait unsorted until one is availabl
    listed yet, [build from source](#development) instead.
 2. Open the `.dmg` and drag flow to Applications.
 3. Open flow. macOS will block it the first time, because flow isn't notarized by Apple
-   (that needs a paid Apple Developer account). Close the warning without moving flow to
-   the Trash.
+   (that needs a $99/year Apple Developer account, which I'm not paying for yet while flow
+   is a free side project). Close the warning without moving flow to the Trash.
 4. Open System Settings › Privacy & Security, scroll down to Security and click
    **Open Anyway** next to the message about flow. The button is there for about an hour
    after you try to open the app.
