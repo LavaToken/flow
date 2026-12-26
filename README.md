@@ -93,7 +93,8 @@ from this repository's Releases page. If you'd rather not, build it from source.
   Archived notes can be searched, restored or deleted, and are deleted for good after 30
   days.
 - **Delete.** The trash icon on a note deletes it, and its thread, without ticking it first or
-  sending it to the Archive. flow asks before it does; "Don't remind me again" turns that off (Settings › Notes turns it back on).
+  sending it to the Archive. flow asks before it does; "Don't remind me again" turns that
+  off (Settings › Notes turns it back on).
 - **Undo.** Restores, deletes and edits show an Undo button for a few seconds, and `⌘Z`
   takes back recent actions, ticks included.
 - **Repeating notes.** "take out trash every monday", "water plants weekly" or "standup on
@@ -154,8 +155,8 @@ same provider settings.
 
 ## Limitations
 
-- macOS only for now. The release workflow builds Windows and Linux versions, but they
-  haven't been tested.
+- macOS only for now. There are no Windows or Linux downloads yet, and flow hasn't been
+  tested on either.
 - Apple's on-device model needs macOS 26 with Apple Intelligence. Without it you need
   Ollama running, or an API key for a hosted model.
 - Reminders fire only on the Mac where flow runs. There's no sync and no phone app.

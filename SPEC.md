@@ -14,7 +14,9 @@ and sorting them out later.
 6. A **crop-out window** keeps the few most relevant notes on top of every app.
 7. Notes can **repeat** (daily, weekdays, weekly, monthly, yearly) and be **snoozed**; a
    **daily digest** sums up what's overdue and due today.
-8. Notes stay the user's: **export** (JSON, CSV), daily **backups** and **import**, with no
+8. Any note can have a **thread**: one page of headings, bullets and checkboxes behind it.
+   A checkbox that names a date becomes a reminder of its own.
+9. Notes stay the user's: **export** (JSON, CSV), daily **backups** and **import**, with no
    account.
 
 ## Stack
@@ -43,6 +45,16 @@ Table `notes` (see `src-tauri/migrations/`):
 | `recurrence`        | `daily` \| `weekdays` \| `weekly` \| `monthly` \| `yearly` or null | Enrichment (fixed phrases) or user   |
 | `snoozed_until`     | ISO 8601 (UTC) or null                                             | Reminder comes back then             |
 
+Table `threads`, at most one per note, deleted with it:
+
+| Field         | Type                   | Notes                                     |
+| ------------- | ---------------------- | ----------------------------------------- |
+| `note_id`     | text                   | Primary key, the note it belongs to       |
+| `body`        | text                   | Markdown: headings, bullets, checkboxes   |
+| `created_at`  | ISO 8601 (UTC)         | Set on insert                             |
+| `updated_at`  | ISO 8601 (UTC)         | Set on every save                         |
+| `prompted_at` | ISO 8601 (UTC) or null | When the "Add notes?" prompt was acted on |
+
 ## Principles
 
 - **Save raw text first.** Enrichment is asynchronous and must never block capture or lose
@@ -61,7 +73,8 @@ Table `notes` (see `src-tauri/migrations/`):
   compute the instant. An explicit am/pm or 24-hour time always wins.
 - **Local-first, no telemetry by default.** Notes live in a local SQLite file. Nothing
   leaves the machine except calls to the LLM endpoint the user configures, and a check
-  for a new app version on the project's GitHub releases.
+  for a new app version on the project's GitHub releases, which downloads it when there
+  is one.
 
 ## Milestones
 

@@ -55,7 +55,9 @@ jobs:
         with:
           workspaces: src-tauri
 
-      - run: npm ci
+      # --ignore-scripts: better-sqlite3 (tests only) ships prebuilt binaries, but npm still
+      # runs `node-gyp rebuild` for it, which breaks on Windows. Nothing here needs it.
+      - run: npm ci --ignore-scripts
 
       - name: Configure Apple signing
         if: runner.os == 'macOS'
@@ -91,7 +93,10 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: "flow ${{ github.ref_name }}"
-          releaseBody: "Installers for macOS, Windows and Linux."
+          releaseBody: |
+            Download the installer for your computer below.
+
+            On a Mac, macOS blocks flow the first time you open it because it isn't notarized by Apple. How to open it: https://github.com/LavaToken/flow#install-on-a-mac
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
