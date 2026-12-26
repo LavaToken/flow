@@ -85,11 +85,17 @@ describe("ThreadsRepository", () => {
     await threads.save("n1", "- a", NOW);
     await threads.save("n2", "- b", NOW);
     await notes.setStatus("n1", "done", NOW);
-    await notes.deleteArchived("n1");
+    await notes.deleteNote("n1");
     expect(await threads.get("n1")).toBeNull();
     await notes.setStatus("n2", "done", new Date("2026-10-01T00:00:00Z"));
     await notes.purgeArchived(NOW);
     expect(count()).toBe(0);
+  });
+
+  it("goes when its open note is deleted", async () => {
+    await threads.save("n1", "- a", NOW);
+    await notes.deleteNote("n1");
+    expect(await threads.get("n1")).toBeNull();
   });
 
   it("stays with an archived note until the note is deleted", async () => {

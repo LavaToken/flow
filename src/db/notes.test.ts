@@ -415,14 +415,16 @@ describe("archive", () => {
   const DAY = 24 * 60 * 60 * 1000;
   const NOW = new Date("2026-12-31T12:00:00.000Z");
 
-  it("deletes an archived note, but never an open one", async () => {
+  it("deletes the given note, archived or open, and no other", async () => {
     await notes.create("done one", { id: "d" });
     await notes.create("open one", { id: "o" });
+    await notes.create("another", { id: "keep" });
     await notes.setStatus("d", "done");
 
-    await notes.deleteArchived("d");
-    await notes.deleteArchived("o");
-    expect((await notes.list()).map((n) => n.id)).toEqual(["o"]);
+    await notes.deleteNote("d");
+    expect((await notes.list()).map((n) => n.id).sort()).toEqual(["keep", "o"]);
+    await notes.deleteNote("o");
+    expect((await notes.list()).map((n) => n.id)).toEqual(["keep"]);
   });
 
   it("purges notes archived more than 30 days ago and keeps the rest", async () => {

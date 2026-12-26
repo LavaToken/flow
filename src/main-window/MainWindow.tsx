@@ -20,10 +20,12 @@ import { DEFAULT_HOTKEY, formatHotkey } from "../settings/hotkey";
 import {
   applyDetails,
   describeDetails,
+  dayInZone,
   detailsToSave,
   draftFromNote,
   inverseDetails,
   isDirty,
+  withDayForTime,
   type DetailsDraft,
 } from "./details";
 import { ARCHIVE_DELAY_MS, archivedNotes } from "./archive";
@@ -32,6 +34,7 @@ import { filterCounts, filterNotes, threadSnippet, type QuickFilter } from "./fi
 import { dueLabel, groupNotes, isUnsorted, noteLabel } from "./groups";
 import { LEAVE_MS, prefersReducedMotion, usePresence } from "./motion";
 import { NewNote } from "./NewNote";
+import { DeleteConfirm } from "./DeleteConfirm";
 import { DoneControl } from "./DoneControl";
 import { NotePanel } from "./NotePanel";
 import { ThreadLayer } from "./ThreadLayer";
@@ -51,8 +54,12 @@ export interface MainWindowProps {
   setStatus: (id: string, status: NoteStatus, doneAt?: string) => Promise<unknown>;
   /** Takes back ticking a repeating note: removes `nextId` and reopens `id`. */
   undoRepeat?: (id: string, nextId: string) => Promise<void>;
-  /** Permanently deletes an archived note. */
+  /** Permanently deletes a note, open or archived. */
   deleteNote: (id: string) => Promise<void>;
+  /** Ask before deleting an open note from its row. Default true. */
+  confirmDelete?: boolean;
+  /** Remembers "Don't remind me again" (`confirmDelete` turns false). */
+  stopConfirmingDelete?: () => Promise<void>;
   /**
    * Saves a note typed into the field at the bottom, the same way as the capture
    * bar. Without it there is no field.
@@ -127,6 +134,8 @@ export function MainWindow({
   setStatus,
   undoRepeat,
   deleteNote,
+  confirmDelete = true,
+  stopConfirmingDelete,
   addNote,
   setDetails,
   onNotesChanged,
@@ -168,7 +177,7 @@ export function MainWindow({
   }, []);
   const history = useUndo(onUndoError);
   const { push: pushUndo, forget: forgetUndo, undo: undoLast } = history;
-  /** Archived notes deleted moments ago: hidden, and deleted for good when the undo window ends. */
+  /** Notes deleted moments ago: hidden, and deleted for good when the undo window ends. */
   const [deleting, setDeleting] = useState<ReadonlySet<string>>(() => new Set());
   const deletes = useRef(
     new Map<string, { timer: ReturnType<typeof setTimeout>; run: () => void }>(),
@@ -184,7 +193,13 @@ export function MainWindow({
   const threadPresence = usePresence(threadOpen !== null);
   /** The last thread opened: kept while the page fades out. */
   const [threadShown, setThreadShown] = useState<{ id: string; focusNotes: boolean } | null>(null);
-  const layerOpen = settingsOpen || archiveOpen || threadOpen !== null;
+  /** The open note whose trash icon was clicked, while the prompt asks. */
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const confirming =
+    confirmingId === null
+      ? undefined
+      : notes?.find((n) => n.id === confirmingId && n.status === "open");
+  const layerOpen = settingsOpen || archiveOpen || threadOpen !== null || confirming !== undefined;
   const [threads, setThreads] = useState<Thread[]>([]);
 
   /**
@@ -303,7 +318,7 @@ export function MainWindow({
           : entry.values;
       let details: NoteDetails;
       try {
-        details = detailsToSave(note, values, tz);
+        details = detailsToSave(note, withDayForTime(values, new Date(), tz), tz);
       } catch (err) {
         setError(`Couldn't save note: ${message(err)}`);
         return null;
@@ -366,9 +381,14 @@ export function MainWindow({
   }, [setDraft, tz]);
 
   const visible = useMemo(
-    () => (notes ?? []).filter((n) => n.status === "open" || lingering.has(n.id)),
-    [notes, lingering],
+    () =>
+      (notes ?? []).filter(
+        (n) => (n.status === "open" || lingering.has(n.id)) && !deleting.has(n.id),
+      ),
+    [notes, lingering, deleting],
   );
+  /** Notes there are, not counting those being deleted. */
+  const remaining = (notes ?? []).filter((n) => !deleting.has(n.id)).length;
   const archived = useMemo(
     () => archivedNotes((notes ?? []).filter((n) => !lingering.has(n.id) && !deleting.has(n.id))),
     [notes, lingering, deleting],
@@ -482,11 +502,17 @@ export function MainWindow({
   }, []);
 
   /**
-   * Hides an archived note at once and deletes it for good when the undo
+   * Hides a note at once and deletes it for good when the undo
    * window ends (or when this window closes). Undo keeps it.
    */
   const remove = useCallback(
     (note: Note) => {
+      if (deletes.current.has(note.id)) return;
+      if (draftRef.current?.id === note.id) {
+        // Close its details without saving: a save would put its own undo on top of this one.
+        setEditingTitle(null);
+        setDraft(null);
+      }
       markDeleting(note.id, true);
       const entry: UndoEntry = {
         label: `Deleted “${noteLabel(note)}”`,
@@ -513,8 +539,26 @@ export function MainWindow({
       deletes.current.set(note.id, { timer: setTimeout(run, UNDO_TOAST_MS), run });
       pushUndo(entry);
     },
-    [deleteNote, reload, markDeleting, pushUndo, forgetUndo],
+    [deleteNote, reload, markDeleting, pushUndo, forgetUndo, setDraft],
   );
+
+  /** The trash icon on an open note: asks first, unless the user turned that off. */
+  const requestDelete = useCallback(
+    (note: Note) => {
+      if (confirmDelete) setConfirmingId(note.id);
+      else remove(note);
+    },
+    [confirmDelete, remove],
+  );
+  const cancelDelete = useCallback(() => setConfirmingId(null), []);
+  function confirmedDelete(note: Note, dontAskAgain: boolean) {
+    setConfirmingId(null);
+    remove(note);
+    if (!dontAskAgain) return;
+    stopConfirmingDelete?.().catch((err: unknown) => {
+      setError(`Couldn't save “Don't remind me again”: ${message(err)}`);
+    });
+  }
 
   // Deletes still waiting when the window goes away happen now.
   useEffect(() => {
@@ -528,6 +572,7 @@ export function MainWindow({
   }, []);
 
   const showSettings = useCallback(() => {
+    setConfirmingId(null);
     select(null);
     setSettingsOpen(true);
   }, [select]);
@@ -587,6 +632,7 @@ export function MainWindow({
   useEffect(() => {
     if (!onOpenNoteRequested) return;
     return onOpenNoteRequested((id) => {
+      setConfirmingId(null);
       setSettingsOpen(false);
       setArchiveOpen(false);
       setThreadOpen(null);
@@ -613,6 +659,14 @@ export function MainWindow({
     function onKeyDown(event: KeyboardEvent) {
       if (event.defaultPrevented) return;
       const modified = event.metaKey || event.ctrlKey || event.altKey;
+      if (confirming) {
+        // Only the prompt's own controls work until it is answered.
+        if (event.key === "Escape") {
+          event.preventDefault();
+          cancelDelete();
+        }
+        return;
+      }
       if (renderSettings && event.key === "," && (event.metaKey || event.ctrlKey)) {
         event.preventDefault();
         showSettings();
@@ -725,6 +779,8 @@ export function MainWindow({
     settingsOpen,
     archiveOpen,
     layerOpen,
+    confirming,
+    cancelDelete,
     showSettings,
     hideSettings,
     hideArchive,
@@ -849,10 +905,10 @@ export function MainWindow({
             </button>
           </p>
         )}
-        {notes !== null && notes.length > 0 && visible.length === 0 && (
+        {notes !== null && remaining > 0 && visible.length === 0 && (
           <p className="notes-empty">All done. Ticked notes are in the Archive.</p>
         )}
-        {notes !== null && notes.length === 0 && (
+        {notes !== null && remaining === 0 && (
           <p className="notes-empty">
             {shortcut ? (
               <>
@@ -900,6 +956,7 @@ export function MainWindow({
                   onEditTitle={(caret) => editTitle(note, caret)}
                   onFinishTitle={finishTitle}
                   onToggle={() => void toggle(note)}
+                  onDelete={() => requestDelete(note)}
                   onChange={(values) => setDraft({ id: note.id, values })}
                   onSave={saveDraft}
                   onRevert={revertDraft}
@@ -1001,6 +1058,16 @@ export function MainWindow({
           tz={tz}
         />
       )}
+      {confirming && (
+        <DeleteConfirm
+          key={confirming.id}
+          label={noteLabel(confirming)}
+          hasThread={withContent.has(confirming.id)}
+          repeats={confirming.recurrence !== null}
+          onCancel={cancelDelete}
+          onDelete={(dontAskAgain) => confirmedDelete(confirming, dontAskAgain)}
+        />
+      )}
       {history.toast && !settingsOpen && (
         <UndoToast
           key={history.toast.label}
@@ -1029,6 +1096,8 @@ interface NoteRowProps {
   /** Enter or blur saves (true); Escape puts the old title back (false). */
   onFinishTitle: (save: boolean) => void;
   onToggle: () => void;
+  /** The trash icon (open notes only). */
+  onDelete: () => void;
   onChange: (values: DetailsDraft) => void;
   onSave: () => void;
   onRevert: () => void;
@@ -1097,6 +1166,7 @@ function NoteRow({
   onEditTitle,
   onFinishTitle,
   onToggle,
+  onDelete,
   onChange,
   onSave,
   onRevert,
@@ -1204,11 +1274,18 @@ function NoteRow({
           </span>
         )}
         {snoozedLabel && <span className="note-due note-snoozed">Snoozed · {snoozedLabel}</span>}
-        {due && !snoozedLabel && (
-          <span className={`note-due${due.state ? ` is-${due.state}` : ""}`}>{due.text}</span>
+        {due && (
+          <span className={`note-due${due.state && !snoozedLabel ? ` is-${due.state}` : ""}`}>
+            {due.text}
+          </span>
         )}
         {!done && (
           <span className="note-actions">
+            <RowButton className="note-action note-delete" label="Delete note" onClick={onDelete}>
+              <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                <path d="M3 4.5h10M6.5 4.5v-1a1 1 0 0 1 1-1h1a1 1 0 0 1 1 1v1M4.3 4.5l.6 8a1 1 0 0 0 1 1h4.2a1 1 0 0 0 1-1l.6-8M6.8 7v4M9.2 7v4" />
+              </svg>
+            </RowButton>
             {!snoozedLabel && (
               <RowButton
                 className="note-action"
@@ -1248,6 +1325,7 @@ function NoteRow({
         <NotePanel
           noteId={note.id}
           draft={values}
+          today={dayInZone(new Date(), tz)}
           leaving={panel.leaving}
           onChange={onChange}
           onSave={onSave}

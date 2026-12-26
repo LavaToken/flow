@@ -1,11 +1,8 @@
-import {
-  createAnthropicProvider,
-  DEFAULT_ANTHROPIC_MODEL,
-  type AnthropicConfig,
-} from "./anthropic";
+import type { AnthropicConfig } from "./anthropic";
+import { DEFAULT_ANTHROPIC_MODEL } from "./anthropicModel";
 import { createAppleProvider, type AppleConfig, type AppleRespond } from "./apple";
 import { createOpenAICompatibleProvider, type OpenAICompatibleConfig } from "./openaiCompatible";
-import type { LlmProvider } from "./provider";
+import { ProviderError, type LlmProvider } from "./provider";
 
 export type ProviderConfig =
   | ({ provider: "openai-compatible" } & OpenAICompatibleConfig)
@@ -20,11 +17,33 @@ export interface ProviderDeps {
   appleRespond?: AppleRespond;
 }
 
+/**
+ * Claude, with the Anthropic SDK (most of the LLM code by size) loaded only when
+ * this provider is chosen. Loading starts at once, so the first note doesn't wait
+ * for it; a failed load is tried again on the next request.
+ */
+function lazyAnthropicProvider(config: AnthropicConfig): LlmProvider {
+  let loaded: Promise<LlmProvider> | null = null;
+  const load = () => {
+    loaded ??= import("./anthropic").then(
+      ({ createAnthropicProvider }) => createAnthropicProvider(config),
+      (err: unknown) => {
+        loaded = null;
+        throw new ProviderError("Could not load the Anthropic SDK", { cause: err });
+      },
+    );
+    return loaded;
+  };
+  // A failure here is reported by the request that needs the provider.
+  load().catch(() => {});
+  return { complete: async (request) => (await load()).complete(request) };
+}
+
 export function createProvider(config: ProviderConfig, deps: ProviderDeps = {}): LlmProvider {
   const { provider, ...rest } = config;
   switch (provider) {
     case "anthropic":
-      return createAnthropicProvider(rest as AnthropicConfig);
+      return lazyAnthropicProvider(rest as AnthropicConfig);
     case "apple":
       return createAppleProvider({ ...(rest as AppleConfig), respond: deps.appleRespond });
     case "openai-compatible":

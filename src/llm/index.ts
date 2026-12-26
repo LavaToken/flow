@@ -1,9 +1,8 @@
 export type { ParseNote, ParseResult, ParsedNote, ParseFailureReason } from "../domain/parser";
-export {
-  createAnthropicProvider,
-  DEFAULT_ANTHROPIC_MODEL,
-  type AnthropicConfig,
-} from "./anthropic";
+// createAnthropicProvider is left out on purpose: importing it here would load the
+// Anthropic SDK for everyone. createProvider loads it when Claude is the provider.
+export type { AnthropicConfig } from "./anthropic";
+export { DEFAULT_ANTHROPIC_MODEL } from "./anthropicModel";
 export {
   APPLE_AVAILABILITY,
   createAppleProvider,

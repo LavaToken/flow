@@ -1,7 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { DEFAULT_ANTHROPIC_MODEL } from "./anthropicModel";
 import { ProviderError, type CompletionRequest, type LlmProvider } from "./provider";
-
-export const DEFAULT_ANTHROPIC_MODEL = "claude-opus-5-5";
 
 /** Lets Claude rerun a declined request on another model inside the same call. */
 const FALLBACK_BETA = "server-side-fallback-2026-07-01";

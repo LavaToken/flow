@@ -450,6 +450,14 @@ kbd {
   display: none;
 }
 
+.note-chip-add {
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+}
+
 .note-chip-clear {
   padding: 0 0 1px 2px;
   font: inherit;
@@ -983,4 +991,110 @@ kbd {
 .note-chip.is-active {
   opacity: 1;
   color: LinkText;
+}
+
+/* The trash icon on a row turns red under the pointer. */
+.note-delete:hover,
+.note-delete:focus-visible {
+  color: var(--urgency-3);
+}
+
+/* "Delete this note?": a small card over a dimmed list. */
+.delete-confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgb(0 0 0 / 28%);
+  animation: fade-in 160ms var(--ease-out-ios);
+}
+
+.delete-confirm {
+  box-sizing: border-box;
+  width: min(320px, 100%);
+  padding: 18px;
+  font-size: 13px;
+  color: CanvasText;
+  background: Canvas;
+  border: 0.5px solid color-mix(in srgb, CanvasText 18%, transparent);
+  border-radius: 14px;
+  box-shadow: 0 16px 48px rgb(0 0 0 / 28%);
+  animation: delete-confirm-in 240ms var(--ease-out-ios);
+}
+
+@keyframes delete-confirm-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+.delete-confirm h2 {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.delete-confirm p {
+  margin: 0 0 14px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  color: color-mix(in srgb, CanvasText 75%, transparent);
+}
+
+.delete-confirm-skip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 16px;
+}
+
+.delete-confirm-skip input {
+  margin: 0;
+}
+
+.delete-confirm-buttons {
+  display: flex;
+  gap: 8px;
+}
+
+.delete-confirm-buttons button {
+  flex: 1;
+  height: 30px;
+  font: inherit;
+  font-weight: 600;
+  color: inherit;
+  background: color-mix(in srgb, CanvasText 9%, transparent);
+  border: none;
+  border-radius: 8px;
+  transition: background-color 160ms var(--ease-out-ios);
+}
+
+.delete-confirm-buttons button:hover {
+  background: color-mix(in srgb, CanvasText 15%, transparent);
+}
+
+.delete-confirm-buttons button.is-danger {
+  color: #fff;
+  background: #d92d20;
+}
+
+.delete-confirm-buttons button.is-danger:hover {
+  background: #b42318;
+}
+
+.delete-confirm-buttons button:focus-visible {
+  outline: 2px solid Highlight;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .delete-confirm-backdrop,
+  .delete-confirm,
+  .delete-confirm-buttons button {
+    transition: none;
+    animation: none;
+  }
 }

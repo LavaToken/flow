@@ -140,6 +140,17 @@ describe("MiniWindow", () => {
     expect(screen.queryByRole("button", { name: /Snooze Title b/ })).not.toBeInTheDocument();
   });
 
+  it("shows a snoozed note's due date next to its wake time", async () => {
+    setup([
+      note("a", {
+        due: "2099-12-18T17:00:00.000Z",
+        due_confidence: "fuzzy",
+        snoozed_until: inHours(1),
+      }),
+    ]);
+    expect(await screen.findByText(/^Snoozed · 11:00 AM · .*Dec 18$/)).toBeInTheDocument();
+  });
+
   it("reloads when shown and when notes change, and expands back", async () => {
     const user = userEvent.setup();
     const { loadNotes, replace, show, expand } = setup([note("a")]);

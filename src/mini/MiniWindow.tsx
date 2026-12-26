@@ -278,7 +278,8 @@ export function MiniWindow({
             const state = ticked.get(note.id);
             const due = dueLabel(note, now, tz);
             const until = snoozedUntil(note, now);
-            const when = until ? `Snoozed · ${formatSnooze(until, now, tz)}` : due?.text;
+            const snoozed = until && `Snoozed · ${formatSnooze(until, now, tz)}`;
+            const when = [snoozed, due?.text].filter(Boolean).join(" · ");
             return (
               <li
                 key={note.id}

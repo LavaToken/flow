@@ -197,8 +197,10 @@ async function loadNotes() {
   }
   return notes.list();
 }
+/** Deletes a note for good; an open one also leaves the crop-out window and the reminders. */
 async function deleteNote(id: string) {
-  await notes.deleteArchived(id);
+  await notes.deleteNote(id);
+  onNoteChanged();
 }
 /**
  * Ticks or reopens a note. Ticking a repeating note archives it and adds the

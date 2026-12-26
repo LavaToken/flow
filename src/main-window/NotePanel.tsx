@@ -1,4 +1,4 @@
-import type { KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import {
   DOMAINS,
   RECURRENCE_LABELS,
@@ -10,7 +10,7 @@ import {
   type Urgency,
 } from "../domain/note";
 import { isSnoozeOption, SNOOZE_OPTIONS, type SnoozeOption } from "../domain/snooze";
-import type { DetailsDraft } from "./details";
+import { DEFAULT_TIME, type DetailsDraft } from "./details";
 
 const DOMAIN_LABELS: Record<Domain, string> = {
   school: "School",
@@ -22,6 +22,8 @@ const DOMAIN_LABELS: Record<Domain, string> = {
 export interface NotePanelProps {
   noteId: string;
   draft: DetailsDraft;
+  /** Today as `YYYY-MM-DD` in the user's zone: where "Add date" starts. */
+  today: string;
   /** Playing the closing animation: controls are inert. */
   leaving: boolean;
   onChange: (draft: DetailsDraft) => void;
@@ -37,12 +39,14 @@ export interface NotePanelProps {
 /**
  * The details that open under the selected note: due date, time, domain,
  * urgency, repeat and snooze, as quiet inline controls. A pick from a menu or
- * clearing the date saves at once; a date or time saves when its field loses
- * focus or on Enter. Escape reverts. The title is edited on the row itself.
+ * clearing the date or time saves at once; a date or time saves when its field loses
+ * focus or on Enter. A time picked without a date gets the next day it comes
+ * round. Escape reverts. The title is edited on the row itself.
  */
 export function NotePanel({
   noteId,
   draft,
+  today,
   leaving,
   onChange,
   onSave,
@@ -73,51 +77,34 @@ export function NotePanel({
         onKeyDown={onKeyDown}
         onClick={(e) => e.stopPropagation()}
       >
-        <span className="note-chip">
-          <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-            <rect x="2.5" y="3.5" width="11" height="10" rx="2" />
-            <path d="M2.5 6.5h11M5.5 2v3M10.5 2v3" />
-          </svg>
-          <input
-            id={id("date")}
-            type="date"
-            aria-label="Date"
-            value={draft.date}
-            onChange={(e) =>
-              onChange({ ...draft, date: e.target.value, time: e.target.value ? draft.time : "" })
-            }
-            onBlur={onSave}
-          />
-          {draft.date !== "" && (
-            <button
-              type="button"
-              className="note-chip-clear"
-              aria-label="Clear date"
-              onClick={() => {
-                onChange({ ...draft, date: "", time: "" });
-                onSave();
-              }}
-            >
-              ×
-            </button>
-          )}
-        </span>
-        {draft.date !== "" && (
-          <span className="note-chip">
-            <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+        <DueChip
+          id={id("date")}
+          type="date"
+          value={draft.date}
+          start={today}
+          icon={
+            <>
+              <rect x="2.5" y="3.5" width="11" height="10" rx="2" />
+              <path d="M2.5 6.5h11M5.5 2v3M10.5 2v3" />
+            </>
+          }
+          onChange={(date) => onChange({ ...draft, date, time: date ? draft.time : "" })}
+          onSave={onSave}
+        />
+        <DueChip
+          id={id("time")}
+          type="time"
+          value={draft.time}
+          start={DEFAULT_TIME}
+          icon={
+            <>
               <circle cx="8" cy="8" r="5.5" />
               <path d="M8 5v3.2l2 1.3" />
-            </svg>
-            <input
-              id={id("time")}
-              type="time"
-              aria-label="Time"
-              value={draft.time}
-              onChange={(e) => onChange({ ...draft, time: e.target.value })}
-              onBlur={onSave}
-            />
-          </span>
-        )}
+            </>
+          }
+          onChange={(time) => onChange({ ...draft, time })}
+          onSave={onSave}
+        />
         <span className="note-chip">
           <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
             <path d="M2.5 4.5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2z" />
@@ -217,6 +204,74 @@ export function NotePanel({
         )}
       </div>
     </div>
+  );
+}
+
+interface DueChipProps {
+  id: string;
+  type: "date" | "time";
+  /** "" when unset. */
+  value: string;
+  /** The value "Add date" / "Add time" fills in, ready to change. */
+  start: string;
+  icon: ReactNode;
+  onChange: (value: string) => void;
+  onSave: () => void;
+}
+
+/**
+ * The due date or time. Unset, it is an "Add …" button rather than an empty
+ * field: WebKit fills an empty date or time field with the current one, which
+ * looks like a value the note doesn't have.
+ */
+function DueChip({ id, type, value, start, icon, onChange, onSave }: DueChipProps) {
+  // Keeps the field up while it is being retyped and is empty for a moment.
+  const [editing, setEditing] = useState(false);
+  return (
+    <span className="note-chip">
+      <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+        {icon}
+      </svg>
+      {value === "" && !editing ? (
+        <button
+          type="button"
+          className="note-chip-add"
+          onClick={() => {
+            setEditing(true);
+            onChange(start);
+          }}
+        >
+          Add {type}
+        </button>
+      ) : (
+        <input
+          id={id}
+          type={type}
+          aria-label={type === "date" ? "Date" : "Time"}
+          value={value}
+          autoFocus={editing}
+          onFocus={() => setEditing(true)}
+          onChange={(e) => onChange(e.target.value)}
+          onBlur={() => {
+            setEditing(false);
+            onSave();
+          }}
+        />
+      )}
+      {value !== "" && (
+        <button
+          type="button"
+          className="note-chip-clear"
+          aria-label={`Clear ${type}`}
+          onClick={() => {
+            onChange("");
+            onSave();
+          }}
+        >
+          ×
+        </button>
+      )}
+    </span>
   );
 }
 

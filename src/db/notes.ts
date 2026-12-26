@@ -97,8 +97,8 @@ export interface NotesRepository {
    * already here is skipped, never overwritten. Returns how many were added.
    */
   importNotes(notes: readonly Note[]): Promise<number>;
-  /** Permanently deletes an archived (done) note and its thread. Open notes are never deleted. */
-  deleteArchived(id: string): Promise<void>;
+  /** Permanently deletes a note, open or archived, and its thread. Only for a delete the user asked for. */
+  deleteNote(id: string): Promise<void>;
   /**
    * Permanently deletes archived notes marked done more than ARCHIVE_DAYS before `now`,
    * then compacts the database file. Returns how many were deleted.
@@ -356,8 +356,8 @@ export function createNotesRepository(db: SqlDriver): NotesRepository {
       return added;
     },
 
-    async deleteArchived(id) {
-      await db.execute("DELETE FROM notes WHERE id = ? AND status = 'done'", [id]);
+    async deleteNote(id) {
+      await db.execute("DELETE FROM notes WHERE id = ?", [id]);
       await dropOrphanThreads(db);
       await compact(db);
     },

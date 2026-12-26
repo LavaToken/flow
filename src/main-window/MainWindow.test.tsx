@@ -12,6 +12,15 @@ beforeAll(() => {
   Element.prototype.scrollIntoView = vi.fn();
 });
 
+/** Fixes today's date (timers stay real), so dates written in a test stay in the future. */
+function setToday(iso: string) {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(iso) });
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 function note(id: string, overrides: Partial<Note> = {}): Note {
   return {
     id,
@@ -86,6 +95,7 @@ const row = (text: string) => screen.getByText(text, { selector: ".note-text" })
 
 describe("MainWindow", () => {
   it("groups notes with un-enriched ones first, shown by raw text", async () => {
+    setToday("2026-12-14T18:00:00.000Z");
     setup([
       note("a", { domain: "career", title: "Apply to Stripe" }),
       note("b", {
@@ -288,14 +298,17 @@ describe("MainWindow", () => {
   });
 
   it("saves a date and time as an exact instant in the user's zone, and clears it", async () => {
+    setToday("2026-12-14T18:00:00.000Z");
     const user = userEvent.setup();
     const { setDetails, current } = setup([note("a", { title: "Call Jordan" })]);
     await screen.findByText("Call Jordan");
     await user.click(row("Call Jordan") as HTMLElement);
     const panel = within(editor() as HTMLElement);
-    // No time until there is a date.
+    // Unset fields don't show a date or time the note doesn't have.
+    expect(panel.queryByLabelText("Date")).not.toBeInTheDocument();
     expect(panel.queryByLabelText("Time")).not.toBeInTheDocument();
 
+    await user.click(panel.getByRole("button", { name: "Add date" }));
     const date = panel.getByLabelText("Date");
     fireEvent.change(date, { target: { value: "2026-12-18" } });
     fireEvent.blur(date);
@@ -303,7 +316,8 @@ describe("MainWindow", () => {
       due: { due: "2026-12-18T17:00:00.000Z", due_confidence: "fuzzy" },
     });
 
-    const time = await panel.findByLabelText("Time");
+    await user.click(await panel.findByRole("button", { name: "Add time" }));
+    const time = panel.getByLabelText("Time");
     fireEvent.change(time, { target: { value: "15:30" } });
     fireEvent.blur(time);
     expect(setDetails).toHaveBeenLastCalledWith("a", {
@@ -316,6 +330,75 @@ describe("MainWindow", () => {
     expect(setDetails).toHaveBeenLastCalledWith("a", { due: null });
     await waitFor(() => expect(screen.queryByText(/Dec 18/)).not.toBeInTheDocument());
     expect(current()[0]).toMatchObject({ due: null, due_confidence: "none" });
+  });
+
+  it("sets a time on a note that has a day but no time", async () => {
+    const user = userEvent.setup();
+    const { setDetails } = setup([
+      note("a", { due: "2026-12-18T17:00:00.000Z", due_confidence: "fuzzy" }),
+    ]);
+    await user.click(await screen.findByText("Title a"));
+    await user.click(screen.getByRole("button", { name: "Add time" }));
+    const time = screen.getByLabelText("Time");
+    expect(time).toHaveFocus();
+    expect(time).toHaveValue("09:00");
+    fireEvent.change(time, { target: { value: "15:30" } });
+    fireEvent.blur(time);
+    expect(setDetails).toHaveBeenCalledWith("a", {
+      due: { due: "2026-12-18T23:30:00.000Z", due_confidence: "exact" },
+    });
+
+    await user.click(screen.getByRole("button", { name: "Clear time" }));
+    expect(setDetails).toHaveBeenLastCalledWith("a", {
+      due: { due: "2026-12-18T17:00:00.000Z", due_confidence: "fuzzy" },
+    });
+    expect(screen.getByRole("button", { name: "Add time" })).toBeInTheDocument();
+  });
+
+  it("keeps the field while it is retyped, and Escape undoes Add time", async () => {
+    const user = userEvent.setup();
+    const { setDetails } = setup([note("a")]);
+    await user.click(await screen.findByText("Title a"));
+    await user.click(screen.getByRole("button", { name: "Add time" }));
+    fireEvent.change(screen.getByLabelText("Time"), { target: { value: "" } });
+    expect(screen.getByLabelText("Time")).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("button", { name: "Add time" })).toBeInTheDocument();
+    expect(setDetails).not.toHaveBeenCalled();
+  });
+
+  it("shows the date on a snoozed row too", async () => {
+    setup([
+      note("a", {
+        due: "2099-12-18T23:30:00.000Z",
+        due_confidence: "exact",
+        snoozed_until: "2099-12-17T17:00:00.000Z",
+      }),
+    ]);
+    expect(await screen.findByText(/^Snoozed · /)).toBeInTheDocument();
+    expect(screen.getByText(/Dec 18.*3:30/)).toBeInTheDocument();
+  });
+
+  it("sets a time on a note with no date, on the next day that time comes round", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date("2026-12-18T22:00:00.000Z") });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime.bind(vi) });
+      const { setDetails } = setup([note("a")]);
+      await user.click(await screen.findByText("Title a"));
+      await user.click(screen.getByRole("button", { name: "Add time" }));
+      const time = screen.getByLabelText("Time");
+      // Passing through an earlier time while typing doesn't fix the day.
+      fireEvent.change(time, { target: { value: "03:30" } });
+      fireEvent.change(time, { target: { value: "15:30" } });
+      expect(setDetails).not.toHaveBeenCalled();
+      fireEvent.blur(time);
+      expect(setDetails).toHaveBeenCalledExactlyOnceWith("a", {
+        due: { due: "2026-12-18T23:30:00.000Z", due_confidence: "exact" },
+      });
+      expect(screen.getByLabelText("Date")).toHaveValue("2026-12-18");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("moves a note to the domain picked in the details, right away", async () => {
@@ -676,6 +759,103 @@ describe("MainWindow", () => {
       const archive = screen.getByRole("dialog", { name: "Archive" });
       expect(within(archive).queryByText("Lab report")).not.toBeInTheDocument();
       expect(within(archive).getByText("Call mom")).toBeInTheDocument();
+    });
+  });
+
+  describe("deleting an open note from its row", () => {
+    const trash = () => screen.getByRole("button", { name: "Delete note" });
+    const prompt = () => screen.queryByRole("alertdialog", { name: "Delete this note?" });
+
+    it("asks first; Cancel, Escape and a click outside keep the note", async () => {
+      const user = userEvent.setup();
+      const { deleteNote, container } = setup([note("a", { title: "Lab report" })]);
+      await screen.findByText("Lab report");
+
+      await user.click(trash());
+      expect(prompt()).toHaveTextContent("“Lab report” will be permanently deleted");
+      expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+      expect(selected()).toBeUndefined();
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(prompt()).not.toBeInTheDocument();
+
+      await user.click(trash());
+      await user.keyboard("{Escape}");
+      expect(prompt()).not.toBeInTheDocument();
+
+      await user.click(trash());
+      await user.click(container.querySelector(".delete-confirm-backdrop") as HTMLElement);
+      expect(prompt()).not.toBeInTheDocument();
+
+      expect(screen.getByText("Lab report")).toBeInTheDocument();
+      expect(deleteNote).not.toHaveBeenCalled();
+    });
+
+    it("deletes after the undo window without ticking it, unless undone", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime.bind(vi) });
+      const stopConfirmingDelete = vi.fn(async () => {});
+      const { deleteNote, setStatus } = setup([note("a", { title: "Lab report" })], {
+        stopConfirmingDelete,
+      });
+      await screen.findByText("Lab report");
+
+      await user.click(trash());
+      await user.click(screen.getByRole("button", { name: "Delete" }));
+      expect(screen.queryByText("Lab report")).not.toBeInTheDocument();
+      expect(screen.getByText(/No notes yet/)).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Undo" }));
+      expect(screen.getByText("Lab report")).toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(6000));
+      expect(deleteNote).not.toHaveBeenCalled();
+
+      await user.click(trash());
+      await user.click(screen.getByRole("button", { name: "Delete" }));
+      await act(() => vi.advanceTimersByTimeAsync(6000));
+      expect(deleteNote).toHaveBeenCalledExactlyOnceWith("a");
+      expect(setStatus).not.toHaveBeenCalled();
+      expect(stopConfirmingDelete).not.toHaveBeenCalled();
+    });
+
+    it("remembers Don't remind me again only when deleting", async () => {
+      const user = userEvent.setup();
+      const stopConfirmingDelete = vi.fn(async () => {});
+      setup([note("a", { title: "Lab report" })], { stopConfirmingDelete });
+      await screen.findByText("Lab report");
+
+      await user.click(trash());
+      await user.click(screen.getByRole("checkbox", { name: "Don't remind me again" }));
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(stopConfirmingDelete).not.toHaveBeenCalled();
+
+      await user.click(trash());
+      const box = screen.getByRole("checkbox", { name: "Don't remind me again" });
+      expect(box).not.toBeChecked();
+      await user.click(box);
+      await user.click(screen.getByRole("button", { name: "Delete" }));
+      expect(stopConfirmingDelete).toHaveBeenCalledOnce();
+    });
+
+    it("skips the prompt once turned off, with undo, also while the note is open", async () => {
+      const user = userEvent.setup();
+      const { setDetails } = setup([note("a", { title: "Lab report" })], {
+        confirmDelete: false,
+      });
+      await user.click(await screen.findByText("Lab report"));
+      await user.type(screen.getByRole("textbox", { name: "Title" }), " draft");
+      await user.click(trash());
+      expect(prompt()).not.toBeInTheDocument();
+      expect(screen.getByRole("status")).toHaveTextContent("Deleted “Lab report”");
+      expect(setDetails).not.toHaveBeenCalled();
+      await user.click(screen.getByRole("button", { name: "Undo" }));
+      expect(screen.getByText("Lab report")).toBeInTheDocument();
+    });
+
+    it("says when a repeat stops", async () => {
+      const user = userEvent.setup();
+      setup([note("a", { title: "Water plants", recurrence: "weekly" })]);
+      await screen.findByText("Water plants");
+      await user.click(trash());
+      expect(prompt()).toHaveTextContent("It will also stop repeating.");
     });
   });
 

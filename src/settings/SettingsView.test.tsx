@@ -198,6 +198,23 @@ describe("SettingsView", () => {
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
   });
 
+  it("turns the prompt before a delete off and on right away", async () => {
+    const user = userEvent.setup();
+    const { props, saved } = setup();
+    const toggle = await screen.findByRole("switch", { name: /Ask before deleting/ });
+    expect(toggle).toBeChecked();
+
+    await user.click(toggle);
+    expect(saved()).toMatchObject({
+      llm: { model: "llama3.2:latest", timeout_ms: 5000 },
+      notes: { confirm_delete: false },
+    });
+    expect(props.notifyChanged).toHaveBeenCalled();
+    expect(toggle).not.toBeChecked();
+    await user.click(toggle);
+    expect(saved()).not.toHaveProperty("notes");
+  });
+
   it("turns launch at login on right away", async () => {
     const user = userEvent.setup();
     const { props } = setup();

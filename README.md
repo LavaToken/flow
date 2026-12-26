@@ -58,6 +58,8 @@ Without a model, notes are still saved; they wait unsorted until one is availabl
 - **Done and the Archive.** Ticking a note moves it to the Archive after a few seconds.
   Archived notes can be searched, restored or deleted, and are deleted for good after 30
   days.
+- **Delete.** The trash icon on a note deletes it without ticking it first. flow asks before
+  it does; "Don't remind me again" turns that off (Settings › Notes turns it back on).
 - **Undo.** Restores, deletes and edits show an Undo button for a few seconds, and `⌘Z`
   takes back recent actions, ticks included.
 - **Repeating notes.** "take out trash every monday", "water plants weekly" or "standup on
