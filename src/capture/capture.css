@@ -242,3 +242,21 @@ html[data-platform="mac"] .capture {
     stroke-dashoffset: 0;
   }
 }
+
+/* "for Sam meeting: …" goes to that reminder's thread: say so before Enter. */
+.capture-thread {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--capture-accent);
+  animation: capture-thread-in 160ms var(--ease-out-ios);
+}
+
+@keyframes capture-thread-in {
+  from {
+    opacity: 0;
+  }
+}

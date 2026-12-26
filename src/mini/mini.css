@@ -220,3 +220,116 @@ html[data-platform="mac"] .mini {
     transition: none;
   }
 }
+
+/* A thread behind the reminder: always shown, opens it in this window. */
+.mini-thread-open {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  height: 20px;
+  margin-left: auto;
+  padding: 0 4px;
+  font: inherit;
+  font-size: 11px;
+  color: inherit;
+  background: none;
+  border: none;
+  border-radius: 6px;
+  opacity: 0.6;
+  transition:
+    opacity 160ms var(--ease-out-ios),
+    background-color 160ms var(--ease-out-ios);
+}
+
+.mini-thread-open:hover,
+.mini-thread-open:focus-visible {
+  opacity: 0.95;
+  background: color-mix(in srgb, CanvasText 8%, transparent);
+}
+
+.mini-thread-open svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+/* Snooze then thread, as in the main window. */
+.mini-snooze + .mini-thread-open {
+  margin-left: 0;
+}
+
+/* The thread view: the reminder as the title, its lines to step through. */
+.mini-header .mini-back {
+  margin-left: -4px;
+}
+
+.mini-header h1.mini-thread-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  letter-spacing: 0;
+  text-overflow: ellipsis;
+  text-transform: none;
+  white-space: nowrap;
+  opacity: 0.8;
+}
+
+.mini-thread {
+  max-height: 340px;
+  margin: 2px 0 0;
+  padding: 0 0 2px;
+  overflow-y: auto;
+  list-style: none;
+  animation: mini-in 220ms var(--ease-out-ios);
+}
+
+.mini-thread-heading {
+  margin: 8px 8px 2px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  opacity: 0.5;
+}
+
+.mini-thread-heading:first-child {
+  margin-top: 2px;
+}
+
+.mini-thread-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 4px 8px;
+  line-height: 17px;
+  border-radius: 8px;
+  transition: background-color 160ms var(--ease-out-ios);
+}
+
+.mini-thread-line .thread-bullet {
+  margin: 6px 2px 0 4px;
+}
+
+.mini-thread-line .thread-check {
+  margin-top: 1px;
+}
+
+.mini-thread-line.is-current {
+  background: color-mix(in srgb, Highlight 40%, transparent);
+}
+
+.mini-thread-line.is-checked .mini-thread-text {
+  text-decoration: line-through;
+  opacity: 0.5;
+}
+
+.mini-thread-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

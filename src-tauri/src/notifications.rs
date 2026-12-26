@@ -1,7 +1,7 @@
 //! Due-time reminders. The frontend computes the full list (see
 //! src/notifications/schedule.ts) and replaces the schedule with
-//! `set_notification_schedule`; this module keeps one timer per note and shows
-//! a native notification when it fires. Timers live here rather than in JS
+//! `set_notification_schedule`; this module keeps one timer, set for the
+//! earliest reminder, and shows a native notification when one is due. Timers live here rather than in JS
 //! because macOS throttles timers in hidden webviews.
 //!
 //! In a bundled macOS app, reminders go through Apple's UserNotifications
@@ -50,28 +50,73 @@ pub struct Reminder {
     kind: String,
 }
 
-#[derive(Default)]
-pub struct Scheduler {
-    entries: Mutex<HashMap<String, (Reminder, JoinHandle<()>)>>,
+#[derive(Clone, Debug, PartialEq)]
+struct Entry {
+    reminder: Reminder,
+    /// Being shown right now; the timer skips it.
+    firing: bool,
 }
 
-/// Which scheduled ids to cancel and which reminders to (re)start so the
-/// schedule matches `next`. Unchanged reminders keep their running timer.
-fn plan<'a>(
-    current: &HashMap<String, Reminder>,
-    next: &'a [Reminder],
-) -> (Vec<String>, Vec<&'a Reminder>) {
-    let wanted: HashMap<&str, &Reminder> = next.iter().map(|r| (r.id.as_str(), r)).collect();
-    let cancel = current
-        .iter()
-        .filter(|(id, r)| wanted.get(id.as_str()) != Some(r))
-        .map(|(id, _)| id.clone())
-        .collect();
-    let start = wanted
-        .into_values()
-        .filter(|r| current.get(&r.id) != Some(*r))
-        .collect();
-    (cancel, start)
+type Entries = HashMap<String, Entry>;
+
+#[derive(Default)]
+struct Schedule {
+    entries: Entries,
+    /// The one timer, running while a reminder is waiting.
+    timer: Option<JoinHandle<()>>,
+}
+
+#[derive(Default)]
+pub struct Scheduler {
+    schedule: Mutex<Schedule>,
+}
+
+/// Makes `entries` match `next`. A reminder being shown right now stays until
+/// that is done, so the same one listed again isn't shown twice; a new version
+/// of it (snoozed, say) takes its place and waits for its own time.
+fn replace(entries: &mut Entries, next: Vec<Reminder>) {
+    entries.retain(|_, entry| entry.firing);
+    for reminder in next {
+        if entries
+            .get(&reminder.id)
+            .is_none_or(|entry| entry.reminder != reminder)
+        {
+            let id = reminder.id.clone();
+            let entry = Entry {
+                reminder,
+                firing: false,
+            };
+            entries.insert(id, entry);
+        }
+    }
+}
+
+/// Marks the reminders due at `now` as firing and returns them, earliest first,
+/// with the time of the next one still waiting.
+fn take_due(entries: &mut Entries, now: f64) -> (Vec<Reminder>, Option<f64>) {
+    let mut due = Vec::new();
+    let mut next: Option<f64> = None;
+    for entry in entries.values_mut().filter(|entry| !entry.firing) {
+        let at = entry.reminder.at_ms;
+        if at <= now {
+            entry.firing = true;
+            due.push(entry.reminder.clone());
+        } else {
+            next = Some(next.map_or(at, |n| n.min(at)));
+        }
+    }
+    due.sort_by(|a, b| a.at_ms.total_cmp(&b.at_ms));
+    (due, next)
+}
+
+/// Forgets a reminder that was shown, unless a new version took its place.
+fn finish(entries: &mut Entries, reminder: &Reminder) {
+    if entries
+        .get(&reminder.id)
+        .is_some_and(|entry| entry.firing && entry.reminder == *reminder)
+    {
+        entries.remove(&reminder.id);
+    }
 }
 
 fn now_ms() -> f64 {
@@ -81,46 +126,54 @@ fn now_ms() -> f64 {
         .unwrap_or(0.0)
 }
 
-async fn wait_until(at_ms: f64) {
-    loop {
-        let remaining = at_ms - now_ms();
-        if remaining <= 0.0 {
-            return;
-        }
-        let wait = Duration::from_millis(remaining.ceil() as u64).min(MAX_SLEEP);
-        tokio::time::sleep(wait).await;
-    }
+/// How long to sleep before looking at the clock again, for a reminder at `at_ms`.
+fn sleep_for(at_ms: f64, now: f64) -> Duration {
+    Duration::from_millis((at_ms - now).max(0.0).ceil() as u64).min(MAX_SLEEP)
 }
 
-fn spawn<R: Runtime>(app: AppHandle<R>, reminder: Reminder) -> JoinHandle<()> {
+/// Runs the timer: fires what is due, then sleeps towards the next reminder.
+/// Ends when none is waiting. Its only await is the sleep, so replacing the
+/// schedule (which aborts it) never cuts off a reminder being shown.
+fn start_timer<R: Runtime>(app: AppHandle<R>) -> JoinHandle<()> {
     tauri::async_runtime::spawn(async move {
-        wait_until(reminder.at_ms).await;
-        match deliver(
-            &app,
-            &reminder.id,
-            &reminder.title,
-            &reminder.body,
-            &reminder.kind,
-        )
-        .await
-        {
-            Ok(()) => eprintln!("flow: showed reminder {}", reminder.id),
-            Err(err) => eprintln!("flow: failed to show reminder {}: {err}", reminder.id),
-        }
-        if let Err(err) = app.emit_to(capture::WINDOW_LABEL, FIRED_EVENT, &reminder.id) {
-            eprintln!("flow: failed to report reminder {}: {err}", reminder.id);
-        }
-        let scheduler = app.state::<Scheduler>();
-        let Ok(mut entries) = scheduler.entries.lock() else {
-            return;
-        };
-        if entries
-            .get(&reminder.id)
-            .is_some_and(|(r, _)| *r == reminder)
-        {
-            entries.remove(&reminder.id);
+        loop {
+            let (due, next) = {
+                let scheduler = app.state::<Scheduler>();
+                let Ok(mut schedule) = scheduler.schedule.lock() else {
+                    return;
+                };
+                take_due(&mut schedule.entries, now_ms())
+            };
+            for reminder in due {
+                tauri::async_runtime::spawn(fire(app.clone(), reminder));
+            }
+            let Some(next) = next else { return };
+            tokio::time::sleep(sleep_for(next, now_ms())).await;
         }
     })
+}
+
+/// Shows a reminder, reports it to the capture window and forgets it.
+async fn fire<R: Runtime>(app: AppHandle<R>, reminder: Reminder) {
+    match deliver(
+        &app,
+        &reminder.id,
+        &reminder.title,
+        &reminder.body,
+        &reminder.kind,
+    )
+    .await
+    {
+        Ok(()) => eprintln!("flow: showed reminder {}", reminder.id),
+        Err(err) => eprintln!("flow: failed to show reminder {}: {err}", reminder.id),
+    }
+    if let Err(err) = app.emit_to(capture::WINDOW_LABEL, FIRED_EVENT, &reminder.id) {
+        eprintln!("flow: failed to report reminder {}: {err}", reminder.id);
+    }
+    let scheduler = app.state::<Scheduler>();
+    if let Ok(mut schedule) = scheduler.schedule.lock() {
+        finish(&mut schedule.entries, &reminder);
+    }
 }
 
 /// Shows a notification now: UserNotifications where it works, else the plugin.
@@ -255,34 +308,26 @@ pub async fn send_test_notification<R: Runtime>(app: AppHandle<R>) -> Result<(),
     .await
 }
 
-/// Replaces the whole schedule: cancels reminders not in `reminders` (or
-/// changed), starts new ones, and leaves unchanged ones running.
+/// Replaces the whole schedule and restarts the timer for it.
 #[tauri::command]
 pub fn set_notification_schedule<R: Runtime>(
     app: AppHandle<R>,
     scheduler: State<'_, Scheduler>,
     reminders: Vec<Reminder>,
 ) -> Result<(), String> {
-    let mut entries = scheduler
-        .entries
+    let mut schedule = scheduler
+        .schedule
         .lock()
         .map_err(|_| "reminder schedule lock poisoned".to_string())?;
-    let current: HashMap<String, Reminder> = entries
-        .iter()
-        .map(|(id, (r, _))| (id.clone(), r.clone()))
-        .collect();
     if !reminders.is_empty() {
         ask_once();
     }
-    let (cancel, start) = plan(&current, &reminders);
-    for id in cancel {
-        if let Some((_, handle)) = entries.remove(&id) {
-            handle.abort();
-        }
+    replace(&mut schedule.entries, reminders);
+    if let Some(timer) = schedule.timer.take() {
+        timer.abort();
     }
-    for reminder in start {
-        let handle = spawn(app.clone(), reminder.clone());
-        entries.insert(reminder.id.clone(), (reminder.clone(), handle));
+    if schedule.entries.values().any(|entry| !entry.firing) {
+        schedule.timer = Some(start_timer(app.clone()));
     }
     Ok(())
 }
@@ -507,43 +552,87 @@ mod tests {
         assert_eq!(snooze_option("open"), None);
     }
 
+    fn schedule(reminders: &[Reminder]) -> Entries {
+        let mut entries = Entries::new();
+        replace(&mut entries, reminders.to_vec());
+        entries
+    }
+
+    fn ids(reminders: &[Reminder]) -> Vec<&str> {
+        reminders.iter().map(|r| r.id.as_str()).collect()
+    }
+
     #[test]
-    fn plan_adds_moves_cancels_and_keeps() {
-        let current: HashMap<String, Reminder> = [
+    fn replacing_adds_moves_and_cancels() {
+        let mut entries = schedule(&[
             reminder("keep", 1.0),
             reminder("move", 2.0),
             reminder("gone", 3.0),
-        ]
-        .into_iter()
-        .map(|r| (r.id.clone(), r))
-        .collect();
+        ]);
         let next = [
             reminder("keep", 1.0),
             reminder("move", 5.0),
             reminder("new", 4.0),
         ];
+        replace(&mut entries, next.to_vec());
+        assert_eq!(entries, schedule(&next));
 
-        let (mut cancel, start) = plan(&current, &next);
-        cancel.sort();
-        let mut start: Vec<_> = start.into_iter().map(|r| r.id.as_str()).collect();
-        start.sort();
-
-        assert_eq!(cancel, ["gone", "move"]);
-        assert_eq!(start, ["move", "new"]);
+        replace(&mut entries, Vec::new());
+        assert!(entries.is_empty());
     }
 
     #[test]
-    fn plan_with_empty_next_cancels_everything() {
-        let current: HashMap<String, Reminder> = [(String::from("a"), reminder("a", 1.0))]
-            .into_iter()
-            .collect();
-        let (cancel, start) = plan(&current, &[]);
-        assert_eq!(cancel, ["a"]);
-        assert!(start.is_empty());
+    fn fires_what_is_due_earliest_first_then_waits_for_the_next() {
+        let mut entries = schedule(&[
+            reminder("later", 90.0),
+            reminder("second", 20.0),
+            reminder("next", 50.0),
+            reminder("first", 10.0),
+        ]);
+        let (due, next) = take_due(&mut entries, 20.0);
+        assert_eq!(ids(&due), ["first", "second"]);
+        assert_eq!(next, Some(50.0));
+
+        // Not fired again while they are being shown.
+        let (due, next) = take_due(&mut entries, 21.0);
+        assert!(due.is_empty());
+        assert_eq!(next, Some(50.0));
+
+        let (due, next) = take_due(&mut entries, 100.0);
+        assert_eq!(ids(&due), ["next", "later"]);
+        assert_eq!(next, None);
     }
 
     #[test]
-    fn wait_until_returns_at_once_for_past_times() {
-        tauri::async_runtime::block_on(wait_until(now_ms() - 1_000.0));
+    fn a_reminder_being_shown_is_not_shown_twice() {
+        let shown = reminder("a", 10.0);
+        let mut entries = schedule(std::slice::from_ref(&shown));
+        take_due(&mut entries, 10.0);
+
+        // A schedule computed just before it fired still lists it.
+        replace(&mut entries, vec![shown.clone()]);
+        assert!(take_due(&mut entries, 11.0).0.is_empty());
+
+        finish(&mut entries, &shown);
+        assert!(entries.is_empty());
+    }
+
+    #[test]
+    fn a_reminder_snoozed_while_being_shown_waits_for_its_new_time() {
+        let shown = reminder("a", 10.0);
+        let mut entries = schedule(std::slice::from_ref(&shown));
+        take_due(&mut entries, 10.0);
+
+        replace(&mut entries, vec![reminder("a", 60.0)]);
+        finish(&mut entries, &shown);
+        assert_eq!(take_due(&mut entries, 11.0), (Vec::new(), Some(60.0)));
+        assert_eq!(ids(&take_due(&mut entries, 60.0).0), ["a"]);
+    }
+
+    #[test]
+    fn sleeps_until_the_reminder_but_checks_the_clock_regularly() {
+        assert_eq!(sleep_for(1_500.0, 1_000.0), Duration::from_millis(500));
+        assert_eq!(sleep_for(500.0, 1_000.0), Duration::ZERO);
+        assert_eq!(sleep_for(1e12, 0.0), MAX_SLEEP);
     }
 }

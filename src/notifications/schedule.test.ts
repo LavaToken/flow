@@ -93,6 +93,12 @@ describe("remindersFor", () => {
     expect(r?.at_ms).toBe(Date.parse("2026-12-14T23:30:00.000Z"));
   });
 
+  it("shows the first lines of the note's thread under the due time", () => {
+    const threads = new Map([["a", "# Agenda\n- budget\n- hiring\n- [x] room\n- deck\n- more"]]);
+    const [reminder] = remindersFor([note("a")], NOW, TZ, "en-US", threads);
+    expect(reminder?.body).toBe("Due 3:30 PM\n• budget\n• hiring\n• deck");
+  });
+
   it("falls back to the raw text when there is no title", () => {
     const [r] = remindersFor([note("a", { title: null, raw_text: "call mom 3pm" })], NOW, TZ);
     expect(r?.title).toBe("call mom 3pm");

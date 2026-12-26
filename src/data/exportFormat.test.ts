@@ -1,7 +1,14 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { Note } from "../domain/note";
-import { backupName, exportName, parseExport, toCsv, toJson } from "./exportFormat";
+import {
+  backupName,
+  exportName,
+  parseExport,
+  parseExportData,
+  toCsv,
+  toJson,
+} from "./exportFormat";
 
 const NOW = new Date("2026-12-16T19:30:05.000Z");
 const LA = "America/Los_Angeles";
@@ -64,6 +71,29 @@ describe("JSON", () => {
     ],
   ])("rejects %s", (_, text, error) => {
     expect(() => parseExport(text)).toThrow(error);
+  });
+});
+
+describe("threads in JSON", () => {
+  const thread = {
+    note_id: "a",
+    body: "# Agenda\n- budget",
+    created_at: NOW.toISOString(),
+    updated_at: NOW.toISOString(),
+    prompted_at: null,
+  };
+
+  it("round-trips threads", () => {
+    expect(parseExportData(toJson([note("a")], NOW, [thread]))).toEqual({
+      notes: [note("a")],
+      threads: [thread],
+    });
+  });
+
+  it("reads exports from before threads existed, and leaves the key out when there are none", () => {
+    const json = toJson([note("a")], NOW);
+    expect(JSON.parse(json)).not.toHaveProperty("threads");
+    expect(parseExportData(json).threads).toEqual([]);
   });
 });
 

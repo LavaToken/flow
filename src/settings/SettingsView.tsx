@@ -16,6 +16,7 @@ import {
 } from "./form";
 import { acceleratorFromKeyPress, DEFAULT_HOTKEY, formatHotkey } from "./hotkey";
 import { digestSettings, type DigestSettings as Digest } from "../notifications/digest";
+import { confirmDeleteSetting, withConfirmDelete } from "./confirmDelete";
 import { DataSettings, type DataSettingsProps } from "./DataSettings";
 import { DigestSettings } from "./DigestSettings";
 import { NotificationSettings, type NotificationSettingsProps } from "./NotificationSettings";
@@ -318,6 +319,20 @@ export function SettingsView(props: SettingsViewProps) {
     }
   }
 
+  /** Turns the prompt before a delete on or off at once, keeping the rest of settings.json. */
+  async function saveConfirmDelete(ask: boolean) {
+    setStatus(null);
+    setError(null);
+    const next = withConfirmDelete(settings, ask);
+    try {
+      await props.saveSettings(serializeSettings(next));
+      setSettings(next);
+      props.notifyChanged();
+    } catch (err) {
+      setError(`Couldn't save: ${message(err)}`);
+    }
+  }
+
   async function toggleLaunchAtLogin(enabled: boolean) {
     setStatus(null);
     setError(null);
@@ -497,6 +512,26 @@ export function SettingsView(props: SettingsViewProps) {
           disabled={fileError !== null}
           onChange={(digest) => void saveDigest(digest)}
         />
+
+        <section className="settings-group" aria-labelledby="settings-notes">
+          <h2 id="settings-notes">Notes</h2>
+          <div className="settings-card">
+            <label className="settings-field settings-toggle">
+              <span>
+                Ask before deleting
+                <small>When you click the trash icon on a note that isn&apos;t done</small>
+              </span>
+              <input
+                type="checkbox"
+                role="switch"
+                className="settings-switch"
+                checked={confirmDeleteSetting(settings)}
+                disabled={fileError !== null}
+                onChange={(e) => void saveConfirmDelete(e.target.checked)}
+              />
+            </label>
+          </div>
+        </section>
 
         {props.data && <DataSettings {...props.data} />}
 

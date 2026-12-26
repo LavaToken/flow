@@ -20,6 +20,9 @@ export interface DetailsDraft {
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
+/** Where "Add time" starts: the hour a day without a time is stored at. */
+export const DEFAULT_TIME = `${pad(DEFAULT_DUE_HOUR)}:00`;
+
 /** The panel's starting values for `note`, with the due date shown in `tz`. */
 export function draftFromNote(note: Note, tz: string): DetailsDraft {
   let date = "";
@@ -57,6 +60,23 @@ export function dueFromDraft(date: string, time: string, tz: string): DueEdit | 
     due: zonedTimeToUtc({ year, month, day, hour, minute, second: 0 }, tz).toISOString(),
     due_confidence: t ? "exact" : "fuzzy",
   };
+}
+
+/** The day it is in `tz` at `now`, plus `days`, as `YYYY-MM-DD`. */
+export function dayInZone(now: Date, tz: string, days = 0): string {
+  const wall = zonedWallClock(now, tz);
+  return new Date(Date.UTC(wall.year, wall.month - 1, wall.day + days)).toISOString().slice(0, 10);
+}
+
+/**
+ * `draft` with a day filled in when it has a time but no date: the next time the
+ * clock shows that time in `tz` (today if it's still ahead of `now`, else tomorrow).
+ */
+export function withDayForTime(draft: DetailsDraft, now: Date, tz: string): DetailsDraft {
+  if (draft.date !== "" || draft.time === "") return draft;
+  const wall = zonedWallClock(now, tz);
+  const nowTime = `${pad(wall.hour)}:${pad(wall.minute)}`;
+  return { ...draft, date: dayInZone(now, tz, draft.time > nowTime ? 0 : 1) };
 }
 
 /**

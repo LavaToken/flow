@@ -97,8 +97,8 @@ export interface NotesRepository {
    * already here is skipped, never overwritten. Returns how many were added.
    */
   importNotes(notes: readonly Note[]): Promise<number>;
-  /** Permanently deletes an archived (done) note. Open notes are never deleted. */
-  deleteArchived(id: string): Promise<void>;
+  /** Permanently deletes a note, open or archived, and its thread. Only for a delete the user asked for. */
+  deleteNote(id: string): Promise<void>;
   /**
    * Permanently deletes archived notes marked done more than ARCHIVE_DAYS before `now`,
    * then compacts the database file. Returns how many were deleted.
@@ -129,6 +129,11 @@ async function compact(db: SqlDriver): Promise<void> {
   } catch (err) {
     console.warn("flow: could not compact the database", err);
   }
+}
+
+/** Deletes threads whose note is gone (threads go with their note). */
+async function dropOrphanThreads(db: SqlDriver): Promise<void> {
+  await db.execute("DELETE FROM threads WHERE note_id NOT IN (SELECT id FROM notes)");
 }
 
 export function createNotesRepository(db: SqlDriver): NotesRepository {
@@ -314,6 +319,7 @@ export function createNotesRepository(db: SqlDriver): NotesRepository {
         [nextId, id],
       );
       await db.execute("DELETE FROM notes WHERE id = ? AND status = 'open'", [nextId]);
+      await dropOrphanThreads(db);
     },
 
     async importNotes(incoming) {
@@ -350,8 +356,9 @@ export function createNotesRepository(db: SqlDriver): NotesRepository {
       return added;
     },
 
-    async deleteArchived(id) {
-      await db.execute("DELETE FROM notes WHERE id = ? AND status = 'done'", [id]);
+    async deleteNote(id) {
+      await db.execute("DELETE FROM notes WHERE id = ?", [id]);
+      await dropOrphanThreads(db);
       await compact(db);
     },
 
@@ -364,6 +371,7 @@ export function createNotesRepository(db: SqlDriver): NotesRepository {
       const count = old[0]?.n ?? 0;
       if (count === 0) return 0;
       await db.execute("DELETE FROM notes WHERE status = 'done' AND done_at < ?", [cutoff]);
+      await dropOrphanThreads(db);
       await compact(db);
       return count;
     },

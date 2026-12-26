@@ -1,4 +1,4 @@
-import { DEFAULT_ANTHROPIC_MODEL } from "../llm/anthropic";
+import { DEFAULT_ANTHROPIC_MODEL } from "../llm/anthropicModel";
 import type { ProviderName, Settings } from "../enrichment/settings";
 import { DEFAULT_HOTKEY } from "./hotkey";
 

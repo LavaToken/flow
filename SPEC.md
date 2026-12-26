@@ -88,6 +88,8 @@ Table `notes` (see `src-tauri/migrations/`):
       week, High urgency, Unsorted), also in the Archive. Undo (toast and ⌘Z) for
       restores, Archive deletes (delayed 5 s instead of a confirm) and detail edits; ticks
       have no toast (the ticked note lingers, click again to reopen) but ⌘Z works.
+      A trash icon deletes an open note without ticking it: it asks first (until "Don't
+      remind me again"), then has the same 5 s undo.
       Repeating notes: ticking one archives it and adds the next (`src/domain/recurrence.ts`,
       steps counted from the due date in the user's zone; missed ones are skipped).
 - [x] **M5 — Notifications.** Local notifications for open notes with a due time;

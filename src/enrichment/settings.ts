@@ -3,8 +3,8 @@ import { PROVIDER_NAMES } from "../llm/config";
 
 /**
  * `settings.json` in the app's config folder: the LLM provider (Apple's
- * on-device model when none is set and it's available), the capture hotkey and
- * the daily digest. API keys are never stored here: they live in the OS keychain (see
+ * on-device model when none is set and it's available), the capture hotkey,
+ * the daily digest and whether deleting a note asks first. API keys are never stored here: they live in the OS keychain (see
  * src-tauri/src/keychain.rs), or come from FLOW_LLM_API_KEY / ANTHROPIC_API_KEY.
  * Launch at login lives in the OS too (see src-tauri/src/login.rs).
  */
@@ -40,6 +40,13 @@ export const SettingsSchema = z
           .string()
           .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "use HH:MM")
           .optional(),
+      })
+      .strict()
+      .optional(),
+    notes: z
+      .object({
+        /** Ask before deleting an open note (on when left out). */
+        confirm_delete: z.boolean().optional(),
       })
       .strict()
       .optional(),

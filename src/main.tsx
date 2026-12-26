@@ -13,6 +13,10 @@ import {
   onNotesChangedEvent,
 } from "./capture/bridge";
 import { createNotesRepository } from "./db/notes";
+import { createThreadsRepository } from "./db/threads";
+import { appendBullet, matchThreadTarget, parseThreadCapture } from "./threads/capture";
+import { templateFor } from "./threads/templates";
+import { noteLabel } from "./main-window/groups";
 import { tauriDriver, warmUp } from "./db/tauriDriver";
 import { MainApp } from "./main-window/MainApp";
 import { onNotesChanged } from "./main-window/bridge";
@@ -31,6 +35,7 @@ import { onSettingsChanged } from "./settings/bridge";
 import { watchForUpdates } from "./update/install";
 
 const notes = createNotesRepository(tauriDriver);
+const threads = createThreadsRepository(tauriDriver);
 const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 const label = getCurrentWindow().label;
 const isCapture = label === "capture";
@@ -53,6 +58,7 @@ async function readDigest() {
 // every change; the Rust side keeps the timers (see src-tauri/src/notifications.rs).
 const syncReminders = createSyncReminders({
   listNotes: () => notes.list(),
+  listThreads: () => threads.list(),
   setSchedule: setNotificationSchedule,
   digest: readDigest,
 });
@@ -74,6 +80,8 @@ if (isCapture) {
       createDataActions({
         listNotes: () => notes.list(),
         importNotes: (incoming) => notes.importNotes(incoming),
+        listThreads: () => threads.list(),
+        importThreads: (incoming) => threads.importThreads(incoming),
         writeBackup,
         saveExport,
       }).autoBackup(),
@@ -139,8 +147,40 @@ if (isCapture) {
   onNoteSaved((id) => void enrichment.then((e) => e?.enqueue(id)));
 }
 
-/** Saves a note typed in this window and queues it for enrichment (same path in both windows). */
+/** The open reminder "for Sam meeting: …" points at, or null (see threads/capture.ts). */
+async function threadTargetOf(text: string) {
+  const capture = parseThreadCapture(text);
+  if (!capture) return null;
+  const target = matchThreadTarget(await notes.list(), capture.target);
+  return target ? { note: target, line: capture.text } : null;
+}
+
+/** The label of the reminder whose thread `text` would go to, for the capture bar. */
+async function threadLabel(text: string) {
+  const target = await threadTargetOf(text);
+  return target ? noteLabel(target.note) : null;
+}
+
+/**
+ * Saves what was typed in the capture bar or the main window's field. "for Sam
+ * meeting: ask about budget" adds a line to that reminder's thread when exactly
+ * one open reminder matches; anything else becomes a note.
+ */
 async function saveNote(text: string) {
+  const target = await threadTargetOf(text);
+  if (target) {
+    const thread = await threads.get(target.note.id);
+    const body = thread && thread.body.trim() !== "" ? thread.body : templateFor(target.note);
+    await threads.save(target.note.id, appendBullet(body, target.line));
+    notifyNotesChanged();
+    void syncReminders();
+    return target.note;
+  }
+  return createNote(text);
+}
+
+/** Saves a note and queues it for enrichment (same path in both windows). */
+async function createNote(text: string) {
   const note = await notes.create(text);
   notifyNotesChanged();
   if (isCapture) void enrichment.then((e) => e?.enqueue(note.id));
@@ -157,8 +197,10 @@ async function loadNotes() {
   }
   return notes.list();
 }
+/** Deletes a note for good; an open one also leaves the crop-out window and the reminders. */
 async function deleteNote(id: string) {
-  await notes.deleteArchived(id);
+  await notes.deleteNote(id);
+  onNoteChanged();
 }
 /**
  * Ticks or reopens a note. Ticking a repeating note archives it and adds the
@@ -184,6 +226,18 @@ async function undoRepeat(id: string, nextId: string) {
   notifyNotesChanged();
   void syncReminders();
 }
+// Tell the other windows (and the reminder schedule) a while after the last
+// keystroke in a thread, not on every save.
+let threadNotice: ReturnType<typeof setTimeout> | null = null;
+async function saveThread(noteId: string, body: string) {
+  await threads.save(noteId, body);
+  if (threadNotice) clearTimeout(threadNotice);
+  threadNotice = setTimeout(() => {
+    threadNotice = null;
+    notifyNotesChanged();
+    void syncReminders();
+  }, 1500);
+}
 async function setNoteDetails(id: string, details: NoteDetails) {
   await notes.setDetails(id, details);
   void syncReminders();
@@ -194,7 +248,12 @@ const root = ReactDOM.createRoot(document.getElementById("root") as HTMLElement)
 root.render(
   <React.StrictMode>
     {isCapture ? (
-      <CaptureWindow save={saveNote} hide={hideCapture} onShown={onCaptureShown} />
+      <CaptureWindow
+        save={saveNote}
+        hide={hideCapture}
+        onShown={onCaptureShown}
+        threadTarget={threadLabel}
+      />
     ) : isMini ? (
       <MiniWindow
         loadNotes={() => notes.list()}
@@ -204,6 +263,8 @@ root.render(
         expand={() => void expandMini()}
         snooze={(id, until) => notes.setDetails(id, { snoozed_until: until }).then(onNoteChanged)}
         fitHeight={fitMiniHeight}
+        loadThreads={() => threads.list()}
+        saveThread={saveThread}
       />
     ) : (
       <MainApp
@@ -215,6 +276,10 @@ root.render(
         setDetails={setNoteDetails}
         onNotesChanged={onNotesChanged}
         cropOut={() => void cropOut()}
+        loadThreads={() => threads.list()}
+        saveThread={saveThread}
+        markPrompted={(id) => threads.markPrompted(id)}
+        createNote={createNote}
       />
     )}
   </React.StrictMode>,

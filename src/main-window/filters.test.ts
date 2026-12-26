@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Note } from "../domain/note";
-import { filterCounts, filterNotes, matchesFilter, matchesQuery } from "./filters";
+import { filterCounts, filterNotes, matchesFilter, matchesQuery, threadSnippet } from "./filters";
 
 const TZ = "America/Los_Angeles";
 // Wed Dec 16 2026, 11:00 in Los Angeles.
@@ -106,5 +106,21 @@ describe("filterNotes and filterCounts", () => {
       high: 1,
       unsorted: 0,
     });
+  });
+});
+
+describe("search over threads", () => {
+  it("matches words in a note's thread", () => {
+    const notes = [note("a", { title: "Meeting with Sam" }), note("b", { title: "Dentist" })];
+    const text = (id: string) => (id === "a" ? "Agenda\nask about budget" : "");
+    const hits = filterNotes(notes, { query: "budget", filter: null }, NOW, TZ, text);
+    expect(hits.map((n) => n.id)).toEqual(["a"]);
+  });
+
+  it("gives the matching thread line only when the title didn't match", () => {
+    const sam = note("a", { title: "Meeting with Sam" });
+    expect(threadSnippet(sam, "budget", "Agenda\nask about budget")).toBe("ask about budget");
+    expect(threadSnippet(sam, "sam", "Agenda\nask Sam")).toBeNull();
+    expect(threadSnippet(sam, "", "x")).toBeNull();
   });
 });

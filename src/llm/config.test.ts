@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { configFromEnv, describeProvider } from "./config";
+import { configFromEnv, createProvider, describeProvider } from "./config";
 
 describe("configFromEnv", () => {
   it("defaults to a local Ollama endpoint", () => {
@@ -77,5 +77,47 @@ describe("configFromEnv", () => {
     expect(() => configFromEnv({ FLOW_LLM_PROVIDER: "anthropic", FLOW_LLM_EFFORT: "max" })).toThrow(
       /FLOW_LLM_EFFORT/,
     );
+  });
+});
+
+describe("createProvider", () => {
+  it("loads Claude on demand and passes the config on", async () => {
+    const requests: { url: string; body: unknown; key: string | null }[] = [];
+    const provider = createProvider({
+      provider: "anthropic",
+      apiKey: "sk-ant-test",
+      model: "claude-haiku-5-5",
+      maxRetries: 0,
+      fetch: (input, init) => {
+        requests.push({
+          url: input instanceof Request ? input.url : String(input),
+          body: JSON.parse(init?.body as string) as unknown,
+          key: new Headers(init?.headers).get("authorization"),
+        });
+        return Promise.resolve(
+          Response.json({
+            id: "msg_1",
+            type: "message",
+            role: "assistant",
+            model: "claude-haiku-5-5",
+            content: [{ type: "text", text: '{"ok":true}' }],
+            stop_reason: "end_turn",
+            stop_sequence: null,
+            usage: { input_tokens: 1, output_tokens: 1 },
+          }),
+        );
+      },
+    });
+
+    const reply = await provider.complete({
+      messages: [{ role: "user", content: "hi" }],
+      schema: { name: "s", schema: { type: "object" } },
+    });
+
+    expect(reply).toBe('{"ok":true}');
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.url).toContain("api.anthropic.com");
+    expect(requests[0]?.key).toBe("Bearer sk-ant-test");
+    expect(requests[0]?.body).toMatchObject({ model: "claude-haiku-5-5" });
   });
 });

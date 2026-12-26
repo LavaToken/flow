@@ -1,5 +1,7 @@
 import type { Note } from "../domain/note";
 import { snoozedUntil } from "../domain/snooze";
+import type { Thread } from "../domain/thread";
+import { previewLines } from "../threads/summary";
 import { nextDigest, type DigestSettings } from "./digest";
 
 /** One notification to show at `at_ms`. Mirrors `Reminder` in notifications.rs. */
@@ -19,9 +21,16 @@ export interface Reminder {
  * fired at that stored instant: a fuzzy date ("due fri") fires at its saved
  * default hour. A snoozed note fires when its snooze ends instead (due date or
  * not). Times that already passed get none (no burst of stale reminders on
- * startup).
+ * startup). A note with a thread shows its first few lines under the due
+ * time (`threads`: note id → thread body), so the prep is there when it fires.
  */
-export function remindersFor(notes: Note[], now: Date, tz: string, locale?: string): Reminder[] {
+export function remindersFor(
+  notes: Note[],
+  now: Date,
+  tz: string,
+  locale?: string,
+  threads?: ReadonlyMap<string, string>,
+): Reminder[] {
   const time = new Intl.DateTimeFormat(locale, {
     timeZone: tz,
     hour: "numeric",
@@ -43,22 +52,37 @@ export function remindersFor(notes: Note[], now: Date, tz: string, locale?: stri
         : note.due_confidence === "exact"
           ? time.format(due)
           : day.format(due);
+    const body = threads?.get(note.id);
+    const preview = body ? previewLines(body, 3).map((line) => `• ${line}`) : [];
+    const withPreview = (first: string) => [first, ...preview].join("\n");
     const snooze = snoozedUntil(note, now);
     if (snooze) {
-      const body = dueText ? `Snoozed · due ${dueText}` : "Snoozed reminder";
-      return [{ id: note.id, at_ms: snooze.getTime(), title, body, kind: "reminder" }];
+      const first = dueText ? `Snoozed · due ${dueText}` : "Snoozed reminder";
+      return [
+        { id: note.id, at_ms: snooze.getTime(), title, body: withPreview(first), kind: "reminder" },
+      ];
     }
     if (note.enrichment_status !== "done" || note.due === null || note.due_confidence === "none") {
       return [];
     }
     const at = new Date(note.due);
     if (Number.isNaN(at.getTime()) || at <= now) return [];
-    return [{ id: note.id, at_ms: at.getTime(), title, body: `Due ${dueText}`, kind: "reminder" }];
+    return [
+      {
+        id: note.id,
+        at_ms: at.getTime(),
+        title,
+        body: withPreview(`Due ${dueText}`),
+        kind: "reminder",
+      },
+    ];
   });
 }
 
 export interface SyncRemindersDeps {
   listNotes: () => Promise<Note[]>;
+  /** Threads, for a preview of each in its reminder. Without it, reminders show the due time only. */
+  listThreads?: () => Promise<Thread[]>;
   /** Replaces the whole native schedule (see notifications.rs). */
   setSchedule: (reminders: Reminder[]) => Promise<void>;
   /** The daily digest settings; without it there is no digest. */
@@ -84,7 +108,12 @@ export function createSyncReminders(deps: SyncRemindersDeps): () => Promise<void
       const notes = await deps.listNotes();
       const at = now();
       const tz = timeZone();
-      const reminders = remindersFor(notes, at, tz);
+      const threads = await deps.listThreads?.().catch((err: unknown) => {
+        log(`could not read threads: ${err instanceof Error ? err.message : String(err)}`);
+        return [];
+      });
+      const bodies = new Map((threads ?? []).map((t) => [t.note_id, t.body]));
+      const reminders = remindersFor(notes, at, tz, undefined, bodies);
       const settings = await deps.digest?.().catch((err: unknown) => {
         log(`could not read digest settings: ${err instanceof Error ? err.message : String(err)}`);
         return undefined;

@@ -1,7 +1,14 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { Note } from "../domain/note";
-import { applyDetails, detailsToSave, draftFromNote, dueFromDraft, isDirty } from "./details";
+import {
+  applyDetails,
+  detailsToSave,
+  draftFromNote,
+  dueFromDraft,
+  isDirty,
+  withDayForTime,
+} from "./details";
 
 const LA = "America/Los_Angeles";
 
@@ -80,6 +87,25 @@ describe("dueFromDraft", () => {
     expect(dueFromDraft("12/18/2026", "", LA)).toBeUndefined();
     expect(dueFromDraft("2026-12-18", "3pm", LA)).toBeUndefined();
     expect(dueFromDraft("2026-13-01", "", LA)).toBeUndefined();
+  });
+});
+
+describe("withDayForTime", () => {
+  // Thu, Dec 31, 2:00 PM in Los Angeles (already Jan 1 in Tokyo).
+  const now = new Date("2026-12-31T22:00:00.000Z");
+  const draft = draftFromNote(note(), LA);
+
+  it("picks today while the time is ahead, else tomorrow, in the user's zone", () => {
+    expect(withDayForTime({ ...draft, time: "15:30" }, now, LA).date).toBe("2026-12-31");
+    expect(withDayForTime({ ...draft, time: "14:00" }, now, LA).date).toBe("2027-01-01");
+    expect(withDayForTime({ ...draft, time: "09:00" }, now, LA).date).toBe("2027-01-01");
+    expect(withDayForTime({ ...draft, time: "15:30" }, now, "Asia/Tokyo").date).toBe("2027-01-01");
+  });
+
+  it("leaves a draft with a date, or without a time, alone", () => {
+    const dated = { ...draft, date: "2027-02-01", time: "09:00" };
+    expect(withDayForTime(dated, now, LA)).toBe(dated);
+    expect(withDayForTime(draft, now, LA)).toBe(draft);
   });
 });
 

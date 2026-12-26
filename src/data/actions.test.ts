@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createNotesRepository, type NotesRepository } from "../db/notes";
+import { createThreadsRepository } from "../db/threads";
 import { createTestDriver } from "../test/sqliteDriver";
 import { createDataActions, type DataDeps } from "./actions";
 import { toJson } from "./exportFormat";
@@ -25,6 +26,34 @@ beforeEach(() => {
 });
 
 describe("createDataActions", () => {
+  it("backs up threads with the notes, and imports them back", async () => {
+    const source = createTestDriver().driver;
+    const fromNotes = createNotesRepository(source);
+    const fromThreads = createThreadsRepository(source);
+    await fromNotes.create("Meeting with Sam", { id: "a" });
+    await fromThreads.save("a", "# Agenda\n- budget", NOW);
+    const backup = createDataActions({
+      ...deps,
+      listNotes: () => fromNotes.list(),
+      listThreads: () => fromThreads.list(),
+    });
+    await backup.backupNow();
+    const json = deps.writeBackup.mock.lastCall?.[1] ?? "";
+
+    // The note must land first: a thread is only imported beside its note.
+    const driver = createTestDriver().driver;
+    const toNotes = createNotesRepository(driver);
+    const toThreads = createThreadsRepository(driver);
+    const restore = createDataActions({
+      ...deps,
+      listNotes: () => toNotes.list(),
+      importNotes: (incoming) => toNotes.importNotes(incoming),
+      importThreads: (incoming) => toThreads.importThreads(incoming),
+    });
+    expect(await restore.importText(json)).toEqual({ added: 1, skipped: 0 });
+    expect((await toThreads.get("a"))?.body).toBe("# Agenda\n- budget");
+  });
+
   it("exports every note, open and archived, as JSON or CSV", async () => {
     await notes.create("open one", { id: "a" });
     await notes.create("done one", { id: "b" });

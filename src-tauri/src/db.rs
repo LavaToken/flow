@@ -40,6 +40,12 @@ pub fn migrations() -> Vec<Migration> {
             sql: include_str!("../migrations/0005_add_snoozed_until.sql"),
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 6,
+            description: "create_threads",
+            sql: include_str!("../migrations/0006_create_threads.sql"),
+            kind: MigrationKind::Up,
+        },
     ]
 }
 
