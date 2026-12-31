@@ -20,9 +20,13 @@
   }
 }
 
-/* Keeps the selected note clear of the title bar when the list scrolls to it. */
-html[data-window="main"] {
-  scroll-padding-top: calc(var(--titlebar-height) + 6px);
+/* The window itself never scrolls or bounces, only the list inside it (.notes) and the
+   pages over it. Otherwise macOS drags the title bar and dock along past the edge. */
+html[data-window="main"],
+html[data-window="main"] body {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
 }
 
 html[data-window="main"] body {
@@ -31,11 +35,27 @@ html[data-window="main"] body {
   color: CanvasText;
 }
 
+/* Spans the window, so the scroll bar sits at its edge; the padding centres the list. */
 .notes {
-  max-width: 720px;
-  margin: 0 auto;
-  padding: calc(var(--titlebar-height) + 10px) 24px 110px;
+  position: fixed;
+  inset: var(--titlebar-height) 0 0;
+  overflow-y: auto;
+  /* Bounces by itself, also when the pull starts at the edge. */
+  overscroll-behavior-y: contain;
+  scroll-padding-top: 6px;
+  padding: 10px max(24px, calc((100% - 720px) / 2)) 110px;
   font-size: 14px;
+}
+
+/* One pixel taller than the window, so a short list bounces too. */
+.notes::after {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: calc(100% + 1px);
+  pointer-events: none;
+  content: "";
 }
 
 .notes-group h2 {
