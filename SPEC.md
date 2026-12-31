@@ -10,8 +10,9 @@ and sorting them out later.
    presses **Enter**. The note saves instantly and the box disappears.
 3. A **background enrichment pass** extracts structured fields from the raw text.
 4. An **expanded view** lists all notes grouped by domain.
-5. **Local notifications** fire for items with due times, as banners.
-6. A **crop-out window** keeps the few most relevant notes on top of every app.
+5. **Local notifications** fire for items with due times, as banners: at the due time, or
+   earlier when the note asks for it ("remind me 30 minutes before").
+6. A **mini window** (crop-out) keeps the few most relevant notes on top of every app.
 7. Notes can **repeat** (daily, weekdays, weekly, monthly, yearly) and be **snoozed**; a
    **daily digest** sums up what's overdue and due today.
 8. Any note can have a **thread**: one page of headings, bullets and checkboxes behind it.
@@ -29,21 +30,27 @@ and sorting them out later.
 
 Table `notes` (see `src-tauri/migrations/`):
 
-| Field               | Type                                                               | Notes                                |
-| ------------------- | ------------------------------------------------------------------ | ------------------------------------ |
-| `id`                | text (UUID)                                                        | Primary key                          |
-| `raw_text`          | text                                                               | Exactly what the user typed, trimmed |
-| `title`             | text or null                                                       | Set by enrichment (LLM)              |
-| `domain`            | `school` \| `career` \| `personal` \| `other` or null              | Set by enrichment (LLM)              |
-| `due`               | ISO 8601 or null                                                   | Set by enrichment (chrono-node)      |
-| `due_confidence`    | `exact` \| `fuzzy` \| `none`                                       | Defaults to `none`                   |
-| `status`            | `open` \| `done`                                                   | Defaults to `open`                   |
-| `enrichment_status` | `pending` \| `done` \| `failed`                                    | Defaults to `pending`                |
-| `created_at`        | ISO 8601 (UTC)                                                     | Set on insert                        |
-| `done_at`           | ISO 8601 (UTC) or null                                             | When marked done (archived)          |
-| `urgency`           | `1` (low) \| `2` (medium) \| `3` (high) or null                    | Set by the user only                 |
-| `recurrence`        | `daily` \| `weekdays` \| `weekly` \| `monthly` \| `yearly` or null | Enrichment (fixed phrases) or user   |
-| `snoozed_until`     | ISO 8601 (UTC) or null                                             | Reminder comes back then             |
+| Field               | Type                                                               | Notes                                     |
+| ------------------- | ------------------------------------------------------------------ | ----------------------------------------- |
+| `id`                | text (UUID)                                                        | Primary key                               |
+| `raw_text`          | text                                                               | Exactly what the user typed, trimmed      |
+| `title`             | text or null                                                       | Set by enrichment (LLM)                   |
+| `domain`            | `school` \| `career` \| `personal` \| `other` or null              | Set by enrichment (LLM)                   |
+| `due`               | ISO 8601 or null                                                   | Set by enrichment (chrono-node)           |
+| `due_confidence`    | `exact` \| `fuzzy` \| `none`                                       | Defaults to `none`                        |
+| `status`            | `open` \| `done`                                                   | Defaults to `open`                        |
+| `enrichment_status` | `pending` \| `done` \| `failed`                                    | Defaults to `pending`                     |
+| `created_at`        | ISO 8601 (UTC)                                                     | Set on insert                             |
+| `done_at`           | ISO 8601 (UTC) or null                                             | When marked done (archived)               |
+| `urgency`           | `1` (low) \| `2` (medium) \| `3` (high) or null                    | Set by the user only                      |
+| `recurrence`        | `daily` \| `weekdays` \| `weekly` \| `monthly` \| `yearly` or null | Enrichment (fixed phrases) or user        |
+| `snoozed_until`     | ISO 8601 (UTC) or null                                             | Reminder comes back then                  |
+| `remind_before`     | minutes or null                                                    | Remind this long before `due`             |
+| `reminded_at`       | ISO 8601 (UTC) or null                                             | When its last reminder went out           |
+| `armed_at`          | ISO 8601 (UTC) or null                                             | When due or reminder was last set by hand |
+| `recurrence_day`    | 1 to 31 or null                                                    | Day a monthly or yearly rule keeps        |
+| `repeat_of`         | text (UUID) or null                                                | The ticked note this one repeats          |
+| `edited`            | bits: 1 due, 2 repeat, 4 reminder                                  | Set by the user; enrichment skips them    |
 
 Table `threads`, at most one per note, deleted with it:
 
@@ -83,7 +90,7 @@ Table `threads`, at most one per note, deleted with it:
 - [x] **M1 — Capture.** Global hotkey (default `Cmd/Ctrl+Shift+Space`) toggles a small
       frameless, always-on-top, centered input window. Enter saves the note with
       `enrichment_status = pending`, clears the box, and hides the window. Escape hides
-      without saving. The window appears fast and focuses the input immediately.
+      without saving and keeps the draft. The window appears fast and focuses the input immediately.
 - [x] **M2 — Parsing module (no UI).** `src/llm/`: `LlmProvider` interface and an
       OpenAI-compatible adapter (base URL, API key, model from config). `parse_note` asks for
       structured JSON (JSON schema), validates with zod, retries once on invalid output, and

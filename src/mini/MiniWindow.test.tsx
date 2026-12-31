@@ -23,6 +23,12 @@ function note(id: string, overrides: Partial<Note> = {}): Note {
     urgency: null,
     recurrence: null,
     snoozed_until: null,
+    remind_before: null,
+    armed_at: null,
+    reminded_at: null,
+    recurrence_day: null,
+    repeat_of: null,
+    edited: 0,
     ...overrides,
   };
 }
@@ -197,13 +203,13 @@ describe("MiniWindow", () => {
 
     it("opens a note's thread to step through, tick and leave", async () => {
       const user = userEvent.setup();
-      const saveThread = vi.fn(async () => {});
+      const saveThread = vi.fn(async (_id: string, body: string) => body);
       setup([note("a", { title: "Meeting with Sam" }), note("b")], {
         loadThreads: async () => [thread("# Questions\n- budget?\n- [ ] timeline\n# Notes\n-")],
         saveThread,
       });
       await user.click(
-        await screen.findByRole("button", { name: "Open the thread of Meeting with Sam" }),
+        await screen.findByRole("button", { name: "Open the notes page of Meeting with Sam" }),
       );
       const list = screen.getByRole("list", { name: "Thread" });
       const current = () => list.querySelector('[aria-current="true"]')?.textContent;
@@ -214,6 +220,7 @@ describe("MiniWindow", () => {
       expect(saveThread).toHaveBeenCalledWith(
         "a",
         "# Questions\n- budget?\n- [x] timeline\n# Notes\n-",
+        "# Questions\n- budget?\n- [ ] timeline\n# Notes\n-",
       );
       await user.keyboard("{Escape}");
       expect(screen.getByRole("list", { name: "Most relevant notes" })).toBeInTheDocument();
@@ -222,7 +229,7 @@ describe("MiniWindow", () => {
     it("shows no thread button for notes without one", async () => {
       setup([note("a")], { loadThreads: async () => [thread("# Agenda\n-")] });
       await screen.findByText("Title a");
-      expect(screen.queryByRole("button", { name: /Open the thread/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Open the notes page/ })).not.toBeInTheDocument();
     });
   });
 });

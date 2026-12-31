@@ -20,6 +20,8 @@ export interface EnrichmentQueueDeps {
   log?: (message: string) => void;
   /** Called after a note is marked done or failed. */
   onChange?: (id: string) => void;
+  /** Called with why a note was marked failed, or null once it is sorted. */
+  onResult?: (id: string, failure: string | null) => void;
   maxAttempts?: number;
   baseDelayMs?: number;
   maxDelayMs?: number;
@@ -30,6 +32,13 @@ export interface EnrichmentQueue {
   enqueue(id: string): void;
   /** Queues every `pending` or `failed` note (oldest first). Returns how many were queued. */
   resume(): Promise<number>;
+  /** True after the provider failed a note, until it answers again. */
+  readonly down: boolean;
+  /**
+   * While the provider is down, tries one waiting note, once. If that works the
+   * rest are queued again. Does nothing while it is up.
+   */
+  retry(): Promise<void>;
   /** Resolves once the queue is empty. */
   idle(): Promise<void>;
 }
@@ -38,7 +47,9 @@ export interface EnrichmentQueue {
  * Runs `parse_note` on saved notes in the background, one at a time.
  *
  * - Success: writes title, domain, due, due_confidence and marks the note `done`.
- * - Provider errors: retried with exponential backoff, then marked `failed`.
+ * - Provider errors: retried with exponential backoff, then marked `failed`. The
+ *   provider then counts as down: later notes get one try each, and the first
+ *   that works queues every waiting note again.
  * - Invalid model output / input: marked `failed` at once (parse_note already retried).
  *
  * raw_text is never written. Dates are read relative to the note's `created_at`,
@@ -54,6 +65,7 @@ export function createEnrichmentQueue(deps: EnrichmentQueueDeps): EnrichmentQueu
   const waiting: string[] = [];
   const known = new Set<string>();
   let draining: Promise<void> | null = null;
+  let down = false;
 
   async function enrich(id: string): Promise<void> {
     const note = await deps.notes.get(id);
@@ -67,13 +79,21 @@ export function createEnrichmentQueue(deps: EnrichmentQueueDeps): EnrichmentQueu
       );
       if (result.ok) {
         await deps.notes.completeEnrichment(id, result.note);
+        deps.onResult?.(id, null);
         deps.onChange?.(id);
+        if (down) {
+          down = false;
+          await resume();
+        }
         return;
       }
-      const retry = result.reason === "provider_error" && attempt < maxAttempts;
+      const unreachable = result.reason === "provider_error";
+      const retry = unreachable && !down && attempt < maxAttempts;
       log(`note ${id} attempt ${attempt}: ${result.reason}: ${result.message}`);
       if (!retry) {
+        if (unreachable) down = true;
         await deps.notes.failEnrichment(id);
+        deps.onResult?.(id, result.message);
         deps.onChange?.(id);
         return;
       }
@@ -110,12 +130,24 @@ export function createEnrichmentQueue(deps: EnrichmentQueueDeps): EnrichmentQueu
     });
   }
 
+  async function resume() {
+    const notes = await deps.notes.listUnenriched();
+    notes.forEach((n) => enqueue(n.id));
+    return notes.length;
+  }
+
   return {
     enqueue,
-    async resume() {
-      const notes = await deps.notes.listUnenriched();
-      notes.forEach((n) => enqueue(n.id));
-      return notes.length;
+    resume,
+    get down() {
+      return down;
+    },
+    async retry() {
+      if (!down) return;
+      const newest = (await deps.notes.listUnenriched()).at(-1);
+      if (newest) enqueue(newest.id);
+      // Nothing left to try it with: assume it is back until a note says otherwise.
+      else down = false;
     },
     async idle() {
       while (draining) await draining;

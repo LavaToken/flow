@@ -112,6 +112,27 @@ describe("startEnrichment", () => {
     expect(detectOllama).toHaveBeenCalledTimes(1);
   });
 
+  it("finds an Ollama started later when a note is saved, and reports it", async () => {
+    let running = false;
+    const states: string[] = [];
+    const { deps, notes } = setup({
+      detectOllama: async () => (running ? { models: ["llama3.2:latest"] } : null),
+      onStatus: (status) => states.push(status.state),
+    });
+    const enrichment = await startEnrichment(deps);
+    expect(enrichment.status).toMatchObject({ state: "none", failures: {} });
+    expect(enrichment.status.problem).not.toBeNull();
+
+    running = true;
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
+    enrichment.enqueue((await notes.create("call mom")).id);
+    await vi.waitFor(() => expect(enrichment.enabled).toBe(true));
+    expect(states.at(0)).toBe("none");
+    expect(states).toContain("ready");
+    expect(enrichment.status.problem).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
   it("reload keeps the current provider when the new settings are broken", async () => {
     let env: LlmEnv = { ...EMPTY, dotenv: "FLOW_LLM_MODEL=llama3.2" };
     const { deps, log } = setup({ loadLlmEnv: async () => env });

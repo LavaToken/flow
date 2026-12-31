@@ -31,7 +31,7 @@ describe("createDataActions", () => {
     const fromNotes = createNotesRepository(source);
     const fromThreads = createThreadsRepository(source);
     await fromNotes.create("Meeting with Sam", { id: "a" });
-    await fromThreads.save("a", "# Agenda\n- budget", NOW);
+    await fromThreads.save("a", "# Agenda\n- budget", { now: NOW });
     const backup = createDataActions({
       ...deps,
       listNotes: () => fromNotes.list(),

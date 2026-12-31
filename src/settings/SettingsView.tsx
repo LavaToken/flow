@@ -10,15 +10,15 @@ import {
 import {
   applyForm,
   formFromSettings,
+  modelChanged,
   modelPlaceholder,
   validateForm,
   type SettingsForm,
 } from "./form";
 import { acceleratorFromKeyPress, DEFAULT_HOTKEY, formatHotkey } from "./hotkey";
-import { digestSettings, type DigestSettings as Digest } from "../notifications/digest";
-import { confirmDeleteSetting, withConfirmDelete } from "./confirmDelete";
 import { DataSettings, type DataSettingsProps } from "./DataSettings";
 import { DigestSettings } from "./DigestSettings";
+import { ModelStatusRow, type ModelStatusRowProps } from "./ModelStatusRow";
 import { NotificationSettings, type NotificationSettingsProps } from "./NotificationSettings";
 import { Select, type SelectOption } from "./Select";
 import "./settings.css";
@@ -53,10 +53,14 @@ export interface SettingsViewProps {
   appleAvailability?: () => Promise<AppleAvailability>;
   /** Opens System Settings where Apple Intelligence is turned on. */
   openAppleSettings?: () => Promise<void>;
-  /** Reminder notifications: status, permission and a test. No section without it. */
+  /** Reminder notifications: status and permission. No section without it. */
   notifications?: NotificationSettingsProps;
   /** Export, backups and import. No section without it. */
   data?: DataSettingsProps;
+  /** Whether the model answers, with "Check again". No row without it. */
+  model?: ModelStatusRowProps;
+  /** Hears whether there are unsaved changes, so leaving can ask first. */
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 const PROVIDER_OPTIONS: readonly SelectOption<ProviderName>[] = [
@@ -152,6 +156,7 @@ export function SettingsView(props: SettingsViewProps) {
     const loaded = {
       ...formFromSettings(parsed),
       ...(next.hotkey ? { hotkey: next.hotkey } : {}),
+      launch_at_login: next.launchAtLogin,
     };
     setForm(loaded);
     setInitial(loaded);
@@ -192,10 +197,7 @@ export function SettingsView(props: SettingsViewProps) {
   }, [checkApple, onShown]);
 
   const { suspendHotkey } = props;
-  const stopRecording = useCallback(() => {
-    setRecording(false);
-    void suspendHotkey(false).catch((err: unknown) => setError(message(err)));
-  }, [suspendHotkey]);
+  const stopRecording = useCallback(() => setRecording(false), []);
 
   useEffect(() => {
     if (!recording) return;
@@ -209,16 +211,20 @@ export function SettingsView(props: SettingsViewProps) {
       }
       const accelerator = acceleratorFromKeyPress(event);
       if (!accelerator) return;
-      setForm((f) => ({ ...f, hotkey: accelerator }));
       stopRecording();
+      setForm((f) => ({ ...f, hotkey: accelerator }));
     }
     window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("blur", stopRecording);
+    window.addEventListener("pointerdown", stopRecording);
     return () => {
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("blur", stopRecording);
+      window.removeEventListener("pointerdown", stopRecording);
+      // However recording ends, closing settings included, the shortcut works again.
+      void suspendHotkey(false).catch((err: unknown) => setError(message(err)));
     };
-  }, [recording, stopRecording]);
+  }, [recording, stopRecording, suspendHotkey]);
 
   function startRecording() {
     setError(null);
@@ -237,15 +243,18 @@ export function SettingsView(props: SettingsViewProps) {
     return source[o.variable];
   };
   const hasStoredKey = snapshot ? Boolean(snapshot.llmEnv.api_keys[form.provider]) : false;
-  const hotkeyChanged = form.hotkey !== snapshot?.hotkey;
-  const dirty =
-    JSON.stringify(form) !== JSON.stringify(initial) || apiKey.trim() !== "" || hotkeyChanged;
+  const dirty = JSON.stringify(form) !== JSON.stringify(initial) || apiKey.trim() !== "";
 
-  async function save(event: { preventDefault(): void }) {
-    event.preventDefault();
+  const { onDirtyChange } = props;
+  useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
+
+  /** Saves everything changed here. What couldn't be saved stays in the form, with the reason. */
+  async function save() {
     setStatus(null);
     setError(null);
-    const problem = validateForm(form);
+    const key = apiKey.trim();
+    const problem = modelChanged(settings, form) || key ? validateForm(form) : null;
     if (problem) {
       setError(problem);
       return;
@@ -255,39 +264,60 @@ export function SettingsView(props: SettingsViewProps) {
       return;
     }
     setBusy(true);
-    const previousHotkey = snapshot?.hotkey ?? null;
+    // The shortcut in use can differ from the saved one (it was taken): only a new pick is saved.
+    const newHotkey = form.hotkey === initial.hotkey ? null : form.hotkey;
+    const next = applyForm(settings, {
+      ...form,
+      hotkey: newHotkey ?? formFromSettings(settings).hotkey,
+    });
     try {
-      if (hotkeyChanged) {
+      if (newHotkey) {
         try {
-          await props.setHotkey(form.hotkey);
+          await props.setHotkey(newHotkey);
         } catch (err) {
           throw new Error(
-            `Couldn't use ${formatHotkey(form.hotkey)}: ${message(err)}. Another app may own it.`,
+            `Couldn't use ${formatHotkey(newHotkey)}: ${message(err)}. Another app may own it.`,
             { cause: err },
           );
         }
       }
       try {
-        await props.saveSettings(serializeSettings(applyForm(settings, form)));
+        await props.saveSettings(serializeSettings(next));
       } catch (err) {
-        if (hotkeyChanged && previousHotkey) await props.setHotkey(previousHotkey).catch(() => {});
+        const previous = snapshot?.hotkey;
+        if (newHotkey && previous) await props.setHotkey(previous).catch(() => {});
         throw new Error(`Couldn't save settings: ${message(err)}`, { cause: err });
       }
-      if (apiKey.trim()) {
+      const saved = { ...form, launch_at_login: initial.launch_at_login };
+      setSettings(next);
+      setInitial(saved);
+      setSnapshot((s) => (s && newHotkey ? { ...s, hotkey: newHotkey } : s));
+      props.notifyChanged();
+      if (form.launch_at_login !== null && form.launch_at_login !== initial.launch_at_login) {
         try {
-          await props.setApiKey(form.provider, apiKey.trim());
+          await props.setLaunchAtLogin(form.launch_at_login);
+        } catch (err) {
+          throw new Error(`The rest is saved, but not opening at login: ${message(err)}`, {
+            cause: err,
+          });
+        }
+        setInitial(form);
+      }
+      if (key) {
+        try {
+          await props.setApiKey(form.provider, key);
         } catch (err) {
           throw new Error(`Settings saved, but the API key wasn't: ${message(err)}`, {
             cause: err,
           });
         }
+        props.notifyChanged();
       }
+      await reload();
       setStatus("Saved.");
     } catch (err) {
       setError(message(err));
     } finally {
-      props.notifyChanged();
-      await reload();
       setBusy(false);
     }
   }
@@ -298,47 +328,9 @@ export function SettingsView(props: SettingsViewProps) {
     try {
       await props.deleteApiKey(form.provider);
       props.notifyChanged();
+      // Not a reload: that would drop what was changed but not saved yet.
+      setSnapshot(await load());
       setStatus("API key removed.");
-    } catch (err) {
-      setError(message(err));
-    }
-    await reload();
-  }
-
-  /** Saves the digest at once, keeping everything else in settings.json. */
-  async function saveDigest(digest: Digest) {
-    setStatus(null);
-    setError(null);
-    const next = { ...settings, digest };
-    try {
-      await props.saveSettings(serializeSettings(next));
-      setSettings(next);
-      props.notifyChanged();
-    } catch (err) {
-      setError(`Couldn't save the digest: ${message(err)}`);
-    }
-  }
-
-  /** Turns the prompt before a delete on or off at once, keeping the rest of settings.json. */
-  async function saveConfirmDelete(ask: boolean) {
-    setStatus(null);
-    setError(null);
-    const next = withConfirmDelete(settings, ask);
-    try {
-      await props.saveSettings(serializeSettings(next));
-      setSettings(next);
-      props.notifyChanged();
-    } catch (err) {
-      setError(`Couldn't save: ${message(err)}`);
-    }
-  }
-
-  async function toggleLaunchAtLogin(enabled: boolean) {
-    setStatus(null);
-    setError(null);
-    try {
-      await props.setLaunchAtLogin(enabled);
-      setSnapshot((s) => (s ? { ...s, launchAtLogin: enabled } : s));
     } catch (err) {
       setError(message(err));
     }
@@ -361,7 +353,12 @@ export function SettingsView(props: SettingsViewProps) {
   const { openAppleSettings } = props;
   return (
     <div className="settings">
-      <form onSubmit={(e) => void save(e)}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
         {fileError && (
           <p className="settings-error" role="alert">
             settings.json has a problem, so flow can&apos;t save over it: {fileError}
@@ -380,6 +377,7 @@ export function SettingsView(props: SettingsViewProps) {
                 onChange={(provider) => setForm({ ...form, provider })}
               />
             </div>
+            {props.model && <ModelStatusRow {...props.model} />}
             <OverrideNote override={overrides.provider} value={overrideValue(overrides.provider)} />
             {isApple && (
               <AppleStatus
@@ -508,9 +506,9 @@ export function SettingsView(props: SettingsViewProps) {
         {props.notifications && <NotificationSettings {...props.notifications} />}
 
         <DigestSettings
-          value={digestSettings(settings)}
+          value={form.digest}
           disabled={fileError !== null}
-          onChange={(digest) => void saveDigest(digest)}
+          onChange={(digest) => setForm({ ...form, digest })}
         />
 
         <section className="settings-group" aria-labelledby="settings-notes">
@@ -525,9 +523,9 @@ export function SettingsView(props: SettingsViewProps) {
                 type="checkbox"
                 role="switch"
                 className="settings-switch"
-                checked={confirmDeleteSetting(settings)}
+                checked={form.confirm_delete}
                 disabled={fileError !== null}
-                onChange={(e) => void saveConfirmDelete(e.target.checked)}
+                onChange={(e) => setForm({ ...form, confirm_delete: e.target.checked })}
               />
             </label>
           </div>
@@ -547,9 +545,9 @@ export function SettingsView(props: SettingsViewProps) {
                 type="checkbox"
                 role="switch"
                 className="settings-switch"
-                checked={snapshot.launchAtLogin ?? false}
-                disabled={snapshot.launchAtLogin === null}
-                onChange={(e) => void toggleLaunchAtLogin(e.target.checked)}
+                checked={form.launch_at_login ?? false}
+                disabled={form.launch_at_login === null || fileError !== null}
+                onChange={(e) => setForm({ ...form, launch_at_login: e.target.checked })}
               />
             </label>
           </div>
@@ -562,7 +560,7 @@ export function SettingsView(props: SettingsViewProps) {
                 {error}
               </span>
             ) : (
-              status
+              !dirty && status
             )}
           </span>
           <button

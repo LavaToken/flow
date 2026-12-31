@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { NotificationStatus } from "../notifications/status";
@@ -13,7 +13,6 @@ function setup(initial: NotificationStatus, after: NotificationStatus = initial)
       return current;
     }),
     openSettings: vi.fn(async () => {}),
-    sendTest: vi.fn(async () => {}),
   };
   render(<NotificationSettings {...props} />);
   return { props, set: (s: NotificationStatus) => (current = s) };
@@ -45,11 +44,11 @@ describe("NotificationSettings", () => {
     expect(await screen.findByText("On, as alerts")).toBeInTheDocument();
   });
 
-  it("sends a test when notifications can show", async () => {
+  it("says why when macOS refuses to ask", async () => {
     const user = userEvent.setup();
-    const { props } = setup({ permission: "granted", style: "banner" });
-    await user.click(await screen.findByRole("button", { name: "Send a test" }));
-    expect(props.sendTest).toHaveBeenCalledOnce();
-    await waitFor(() => expect(screen.getByRole("button", { name: "Sent" })).toBeInTheDocument());
+    const { props } = setup({ permission: "not_determined", style: "unknown" });
+    props.request.mockRejectedValueOnce("macOS won't let this copy of flow show notifications");
+    await user.click(await screen.findByRole("button", { name: "Turn on" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/macOS won't let this copy/);
   });
 });

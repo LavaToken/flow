@@ -1,6 +1,6 @@
 import type { ParseNote, ParseResult } from "../domain/parser";
-import { detectRecurrence, stripRecurrenceFromTitle } from "../domain/recurrence";
-import { assertValidTimeZone, extractDue } from "./dates";
+import { stripRecurrenceFromTitle } from "../domain/recurrence";
+import { assertValidTimeZone, readWhen, type WhenReading } from "./dates";
 import { buildMessages, buildRetryMessages } from "./prompt";
 import type { LlmProvider } from "./provider";
 import { LLM_OUTPUT_JSON_SCHEMA, LlmOutputSchema, type LlmOutput } from "./schema";
@@ -33,13 +33,15 @@ function stripCodeFence(reply: string): string {
 }
 
 /**
- * Builds `parse_note(text, now, tz)`. Dates come from chrono-node; the LLM only
- * supplies title and domain. Never throws.
+ * Builds `parse_note(text, now, tz)`. Dates, repeats and reminder times come from the text itself
+ * (`readWhen`); the LLM only supplies title and domain. Never throws.
  */
 export function createParseNote(provider: LlmProvider): ParseNote {
   return async (text, now, tz): Promise<ParseResult> => {
+    let reading: WhenReading;
     try {
       assertValidTimeZone(tz);
+      reading = readWhen(text, now, tz);
     } catch (err) {
       return {
         ok: false,
@@ -49,7 +51,8 @@ export function createParseNote(provider: LlmProvider): ParseNote {
       };
     }
 
-    let messages = buildMessages(text);
+    // "Remind me 30 minutes before" is about the reminder, not the task.
+    let messages = buildMessages(reading.task_text);
     let lastProblem = "";
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       let reply: string;
@@ -67,17 +70,18 @@ export function createParseNote(provider: LlmProvider): ParseNote {
       const result = validate(reply);
       if (result.ok) {
         const { meridiem } = result.value;
-        const due = extractDue(text, now, tz, meridiem === "none" ? undefined : meridiem);
-        const repeat = detectRecurrence(text);
+        const when = meridiem === "none" ? reading : readWhen(text, now, tz, meridiem);
+        const repeat = when.recurrence !== null;
         const title = repeat ? stripRecurrenceFromTitle(result.value.title) : result.value.title;
         return {
           ok: true,
           note: {
-            title: stripDateFromTitle(title, due.matched_text),
+            title: stripDateFromTitle(title, when.matched_text, when.keep),
             domain: result.value.domain,
-            due: due.due,
-            due_confidence: due.due_confidence,
-            recurrence: repeat?.recurrence ?? null,
+            due: when.due,
+            due_confidence: when.due_confidence,
+            recurrence: when.recurrence,
+            remind_before: when.remind_before,
           },
         };
       }

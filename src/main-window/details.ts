@@ -1,5 +1,6 @@
 import type { DueEdit, NoteDetails } from "../db/notes";
 import type { Domain, Note, Recurrence, Urgency } from "../domain/note";
+import { firstOccurrence } from "../domain/recurrence";
 import { DEFAULT_DUE_HOUR, zonedTimeToUtc, zonedWallClock } from "../domain/time";
 import { noteLabel } from "./groups";
 
@@ -16,6 +17,8 @@ export interface DetailsDraft {
   urgency: Urgency | null;
   /** "" for a one-off note. */
   recurrence: Recurrence | "";
+  /** Minutes the reminder goes out ahead of the due time; null for at the due time. */
+  remind_before: number | null;
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -39,6 +42,7 @@ export function draftFromNote(note: Note, tz: string): DetailsDraft {
     domain: note.domain ?? "",
     urgency: note.urgency,
     recurrence: note.recurrence ?? "",
+    remind_before: note.remind_before,
   };
 }
 
@@ -82,9 +86,10 @@ export function withDayForTime(draft: DetailsDraft, now: Date, tz: string): Deta
 /**
  * The fields to write for `draft`, leaving out the ones the user didn't change
  * (so an untouched fuzzy due stays fuzzy and an untouched title stays empty).
- * Throws RangeError for a blank title or an unreadable date.
+ * A repeat picked for a note without a date gets its first one, counted from `now`,
+ * so it reminds from the start. Throws RangeError for a blank title or an unreadable date.
  */
-export function detailsToSave(note: Note, draft: DetailsDraft, tz: string): NoteDetails {
+export function detailsToSave(note: Note, draft: DetailsDraft, tz: string, now: Date): NoteDetails {
   const start = draftFromNote(note, tz);
   const details: NoteDetails = {};
   const title = draft.title.trim();
@@ -100,6 +105,12 @@ export function detailsToSave(note: Note, draft: DetailsDraft, tz: string): Note
     const due = dueFromDraft(draft.date, draft.time, tz);
     if (due === undefined) throw new RangeError("That date or time isn't valid.");
     details.due = due;
+  } else if (details.recurrence && draft.date === "") {
+    const { due, due_confidence } = firstOccurrence(details.recurrence, now, tz);
+    details.due = { due, due_confidence };
+  }
+  if (draft.remind_before !== start.remind_before && details.due !== null) {
+    details.remind_before = draft.remind_before;
   }
   return details;
 }
@@ -112,6 +123,7 @@ export function isDirty(note: Note, draft: DetailsDraft, tz: string): boolean {
     draft.domain !== start.domain ||
     draft.urgency !== start.urgency ||
     draft.recurrence !== start.recurrence ||
+    draft.remind_before !== start.remind_before ||
     draft.date !== start.date ||
     draft.time !== start.time
   );
@@ -127,8 +139,10 @@ export function applyDetails(note: Note, details: NoteDetails): Note {
   if (details.due !== undefined) {
     next.due = details.due?.due ?? null;
     next.due_confidence = details.due?.due_confidence ?? "none";
-    if (details.snoozed_until === undefined) next.snoozed_until = null;
+    if (details.due === null) next.remind_before = null;
   }
+  if (details.remind_before !== undefined) next.remind_before = details.remind_before;
+  if (details.due !== undefined || details.remind_before !== undefined) next.snoozed_until = null;
   if (details.snoozed_until !== undefined) next.snoozed_until = details.snoozed_until;
   return next;
 }
@@ -146,7 +160,17 @@ export function inverseDetails(note: Note, details: NoteDetails): NoteDetails {
         ? null
         : { due: note.due, due_confidence: note.due_confidence };
   }
-  if (details.due !== undefined || details.snoozed_until !== undefined) {
+  if (details.due !== undefined || details.remind_before !== undefined) {
+    back.remind_before = note.remind_before;
+  }
+  if (details.due !== undefined || details.recurrence !== undefined) {
+    back.recurrence_day = note.recurrence_day;
+  }
+  if (
+    details.due !== undefined ||
+    details.remind_before !== undefined ||
+    details.snoozed_until !== undefined
+  ) {
     back.snoozed_until = note.snoozed_until;
   }
   return back;
@@ -154,7 +178,12 @@ export function inverseDetails(note: Note, details: NoteDetails): NoteDetails {
 
 /** A short past-tense description of an edit, for the undo toast. */
 export function describeDetails(details: NoteDetails): string {
-  const keys = Object.keys(details).filter((k) => k !== "snoozed_until" || !("due" in details));
+  // A repeat may bring a first date along, and a date its snooze and early reminder.
+  const keys = Object.keys(details).filter(
+    (k) =>
+      !("recurrence" in details && k === "due" && details.due) &&
+      !("due" in details && (k === "snoozed_until" || k === "remind_before")),
+  );
   if (keys.length !== 1) return "Edited";
   switch (keys[0]) {
     case "title":
@@ -167,6 +196,8 @@ export function describeDetails(details: NoteDetails): string {
       return "Changed date of";
     case "recurrence":
       return "Changed repeat of";
+    case "remind_before":
+      return "Changed reminder of";
     case "snoozed_until":
       return details.snoozed_until === null ? "Woke" : "Snoozed";
     default:

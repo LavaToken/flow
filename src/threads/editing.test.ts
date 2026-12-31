@@ -102,3 +102,16 @@ describe("notesSpot", () => {
     expect(md(edit.blocks)).toBe("# Notes\n-");
   });
 });
+
+describe("Enter over a selection", () => {
+  it("replaces the selected text", () => {
+    const edit = splitAt([block("bullet", "buy old milk")], 0, 4, 8);
+    expect(edit?.blocks.map((b) => b.text)).toEqual(["buy ", "milk"]);
+    expect(edit?.focus).toEqual({ index: 1, caret: 0 });
+  });
+
+  it("replaces a whole line, or its start", () => {
+    expect(splitAt([block("bullet", "abc")], 0, 0, 3)?.blocks.map((b) => b.text)).toEqual(["", ""]);
+    expect(splitAt([block("text", "abc")], 0, 0, 1)?.blocks.map((b) => b.text)).toEqual(["", "bc"]);
+  });
+});

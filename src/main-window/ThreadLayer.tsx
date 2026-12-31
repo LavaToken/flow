@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { Note } from "../domain/note";
 import type { Thread } from "../domain/thread";
+import { hasContent } from "../threads/blocks";
 import { ThreadView, type ThreadViewProps } from "../threads/ThreadView";
 import { noteLabel } from "./groups";
 
@@ -30,7 +31,7 @@ export function ThreadLayer({ note, due, leaving, onClose, ...view }: ThreadLaye
       ref={ref}
       className={`settings-layer thread-layer${leaving ? " is-leaving" : ""}`}
       role="dialog"
-      aria-label={`Thread: ${noteLabel(note)}`}
+      aria-label={`Notes page: ${noteLabel(note)}`}
       tabIndex={-1}
       inert={leaving}
     >
@@ -45,6 +46,12 @@ export function ThreadLayer({ note, due, leaving, onClose, ...view }: ThreadLaye
       </header>
       <div className="thread-page">
         <ThreadView note={note} {...view} />
+        {!hasContent(view.thread?.body) && (
+          <p className="thread-tip">
+            You can also add a line from the capture bar: type{" "}
+            <q>for {noteLabel(note).split(/\s+/).slice(0, 3).join(" ")}: ask about…</q>
+          </p>
+        )}
       </div>
     </div>
   );

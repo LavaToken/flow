@@ -3,14 +3,17 @@ import { describe, expect, it } from "vitest";
 import type { Note } from "../domain/note";
 import {
   applyDetails,
+  describeDetails,
   detailsToSave,
   draftFromNote,
   dueFromDraft,
+  inverseDetails,
   isDirty,
   withDayForTime,
 } from "./details";
 
 const LA = "America/Los_Angeles";
+const NOW = new Date("2026-12-10T18:00:00.000Z"); // Thu, 10:00
 
 function note(overrides: Partial<Note> = {}): Note {
   return {
@@ -27,6 +30,12 @@ function note(overrides: Partial<Note> = {}): Note {
     urgency: null,
     recurrence: null,
     snoozed_until: null,
+    remind_before: null,
+    armed_at: null,
+    reminded_at: null,
+    recurrence_day: null,
+    repeat_of: null,
+    edited: 0,
     ...overrides,
   };
 }
@@ -41,6 +50,7 @@ describe("draftFromNote", () => {
       domain: "career",
       urgency: null,
       recurrence: "",
+      remind_before: null,
     });
     expect(draftFromNote(n, "Asia/Tokyo")).toMatchObject({ date: "2026-12-19", time: "08:30" });
   });
@@ -59,6 +69,7 @@ describe("draftFromNote", () => {
       domain: "",
       urgency: null,
       recurrence: "",
+      remind_before: null,
     });
   });
 });
@@ -113,34 +124,65 @@ describe("detailsToSave", () => {
   it("returns only the changed fields", () => {
     const n = note({ due: "2026-12-18T17:00:00.000Z", due_confidence: "fuzzy" });
     const draft = draftFromNote(n, LA);
-    expect(detailsToSave(n, draft, LA)).toEqual({});
+    expect(detailsToSave(n, draft, LA, NOW)).toEqual({});
     expect(isDirty(n, draft, LA)).toBe(false);
-    expect(detailsToSave(n, { ...draft, title: " Call Jordan back ", domain: "" }, LA)).toEqual({
+    expect(
+      detailsToSave(n, { ...draft, title: " Call Jordan back ", domain: "" }, LA, NOW),
+    ).toEqual({
       title: "Call Jordan back",
       domain: null,
     });
-    expect(detailsToSave(n, { ...draft, time: "08:00" }, LA)).toEqual({
+    expect(detailsToSave(n, { ...draft, time: "08:00" }, LA, NOW)).toEqual({
       due: { due: "2026-12-18T16:00:00.000Z", due_confidence: "exact" },
     });
-    expect(detailsToSave(n, { ...draft, date: "", time: "" }, LA)).toEqual({ due: null });
+    expect(detailsToSave(n, { ...draft, date: "", time: "" }, LA, NOW)).toEqual({ due: null });
   });
 
   it("saves, clears and applies urgency", () => {
     const n = note();
     const draft = { ...draftFromNote(n, LA), urgency: 2 as const };
     expect(isDirty(n, draft, LA)).toBe(true);
-    expect(detailsToSave(n, draft, LA)).toEqual({ urgency: 2 });
+    expect(detailsToSave(n, draft, LA, NOW)).toEqual({ urgency: 2 });
     expect(applyDetails(n, { urgency: 2 }).urgency).toBe(2);
     const urgent = note({ urgency: 3 });
-    expect(detailsToSave(urgent, { ...draftFromNote(urgent, LA), urgency: null }, LA)).toEqual({
-      urgency: null,
-    });
+    expect(detailsToSave(urgent, { ...draftFromNote(urgent, LA), urgency: null }, LA, NOW)).toEqual(
+      {
+        urgency: null,
+      },
+    );
   });
 
   it("rejects a blank title", () => {
     const n = note();
-    expect(() => detailsToSave(n, { ...draftFromNote(n, LA), title: "  " }, LA)).toThrow(
+    expect(() => detailsToSave(n, { ...draftFromNote(n, LA), title: "  " }, LA, NOW)).toThrow(
       RangeError,
     );
+  });
+});
+
+describe("reminders and repeats set by hand", () => {
+  it("gives a repeat without a date its first one, and undoes both", () => {
+    const n = note({ due: null, due_confidence: "none" });
+    const details = detailsToSave(n, { ...draftFromNote(n, LA), recurrence: "daily" }, LA, NOW);
+    expect(details).toEqual({
+      recurrence: "daily",
+      due: { due: "2026-12-11T17:00:00.000Z", due_confidence: "fuzzy" },
+    });
+    expect(describeDetails(details)).toBe("Changed repeat of");
+    const saved = applyDetails(n, details);
+    expect(applyDetails(saved, inverseDetails(n, details))).toEqual(n);
+  });
+
+  it("sets an early reminder, keeping the due time, and drops it with the date", () => {
+    const n = note({ due: "2026-12-18T23:30:00.000Z", due_confidence: "exact" });
+    const details = detailsToSave(n, { ...draftFromNote(n, LA), remind_before: 30 }, LA, NOW);
+    expect(details).toEqual({ remind_before: 30 });
+    const saved = applyDetails(n, details);
+    expect(saved).toMatchObject({ due: n.due, remind_before: 30 });
+    const cleared = { ...draftFromNote(saved, LA), date: "", time: "", remind_before: null };
+    const clear = detailsToSave(saved, cleared, LA, NOW);
+    expect(clear).toEqual({ due: null });
+    expect(applyDetails(saved, clear).remind_before).toBeNull();
+    expect(applyDetails(applyDetails(saved, clear), inverseDetails(saved, clear))).toEqual(saved);
   });
 });

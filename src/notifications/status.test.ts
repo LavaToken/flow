@@ -7,7 +7,6 @@ describe("describeNotificationStatus", () => {
     expect(describeNotificationStatus({ permission: "granted", style: "banner" })).toMatchObject({
       label: "On",
       action: null,
-      canTest: true,
     });
   });
 
@@ -21,7 +20,6 @@ describe("describeNotificationStatus", () => {
     expect(describeNotificationStatus({ permission: "denied", style: "none" })).toMatchObject({
       label: "Off",
       action: "open-settings",
-      canTest: false,
     });
   });
 
@@ -31,6 +29,6 @@ describe("describeNotificationStatus", () => {
     ).toBe("request");
     expect(
       describeNotificationStatus({ permission: "unsupported", style: "unknown" }),
-    ).toMatchObject({ action: null, canTest: true });
+    ).toMatchObject({ action: null });
   });
 });

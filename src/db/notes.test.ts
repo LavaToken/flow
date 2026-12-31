@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import Database from "better-sqlite3";
 import { applyMigrations, createTestDriver } from "../test/sqliteDriver";
+import { BLANK_NOTE, EDITED, type Note } from "../domain/note";
 import type { ParsedNote } from "../domain/parser";
 import { createNotesRepository, EmptyNoteError, type NotesRepository } from "./notes";
 
@@ -35,6 +36,12 @@ describe("migrations", () => {
       "urgency",
       "recurrence",
       "snoozed_until",
+      "remind_before",
+      "armed_at",
+      "reminded_at",
+      "recurrence_day",
+      "repeat_of",
+      "edited",
     ]);
   });
 
@@ -71,19 +78,10 @@ describe("notes.create", () => {
     });
 
     expect(note).toEqual({
+      ...BLANK_NOTE,
       id: "n1",
       raw_text: "email Prof Okafor about extension, due fri",
-      title: null,
-      domain: null,
-      due: null,
-      due_confidence: "none",
-      status: "open",
-      enrichment_status: "pending",
       created_at: "2026-12-11T17:30:00.000Z",
-      done_at: null,
-      urgency: null,
-      recurrence: null,
-      snoozed_until: null,
     });
     expect(await notes.get("n1")).toEqual(note);
   });
@@ -152,6 +150,7 @@ const PARSED: ParsedNote = {
   due: "2026-12-11T17:00:00.000Z",
   due_confidence: "fuzzy",
   recurrence: null,
+  remind_before: null,
 };
 
 describe("notes.listUnenriched", () => {
@@ -230,8 +229,10 @@ describe("notes.setStatus", () => {
     await notes.setStatus("n1", "done", new Date("2026-12-20T10:00:00.000Z"));
     expect((await notes.get("n1"))?.done_at).toBe(at.toISOString());
 
-    await notes.setStatus("n1", "open");
-    expect(await notes.get("n1")).toEqual(enriched);
+    // Reopening counts as having seen it: a due time already over doesn't go off again.
+    const reopened = new Date("2026-12-21T10:00:00.000Z");
+    await notes.setStatus("n1", "open", reopened);
+    expect(await notes.get("n1")).toEqual({ ...enriched, reminded_at: reopened.toISOString() });
     expect(enriched?.raw_text).toBe(created.raw_text);
   });
 
@@ -275,13 +276,20 @@ describe("notes.setDetails", () => {
     await notes.completeEnrichment("n1", PARSED);
     const before = await notes.get("n1");
 
-    await notes.setDetails("n1", {
-      title: "  Call Jordan  ",
-      domain: "career",
-      due: { due: "2026-12-18T23:30:00.000Z", due_confidence: "exact" },
-    });
+    const at = new Date("2026-12-12T00:00:00.000Z");
+    await notes.setDetails(
+      "n1",
+      {
+        title: "  Call Jordan  ",
+        domain: "career",
+        due: { due: "2026-12-18T23:30:00.000Z", due_confidence: "exact" },
+      },
+      at,
+    );
     expect(await notes.get("n1")).toEqual({
       ...before,
+      armed_at: at.toISOString(),
+      edited: EDITED.due,
       title: "Call Jordan",
       domain: "career",
       due: "2026-12-18T23:30:00.000Z",
@@ -384,6 +392,84 @@ describe("notes.setDetails", () => {
       due_confidence: "exact",
       enrichment_status: "done",
     });
+  });
+});
+
+describe("dates read without a model", () => {
+  const WHEN = {
+    due: "2026-12-18T17:00:00.000Z",
+    due_confidence: "exact",
+    recurrence: "weekly",
+    remind_before: 30,
+  } as const;
+  const NOW = new Date("2026-12-12T00:00:00.000Z");
+
+  it("are written at once, and may move when the model sorts the note", async () => {
+    await notes.create("x", { id: "n1", now: NOW });
+    await notes.setWhen("n1", WHEN);
+    expect(await notes.get("n1")).toMatchObject({ ...WHEN, enrichment_status: "pending" });
+    const later = "2026-12-19T01:00:00.000Z";
+    await notes.completeEnrichment("n1", { ...PARSED, ...WHEN, due: later }, NOW);
+    expect(await notes.get("n1")).toMatchObject({ ...WHEN, due: later, title: PARSED.title });
+  });
+
+  it("stay put once they have passed", async () => {
+    await notes.create("x", { id: "n1", now: NOW });
+    await notes.setWhen("n1", WHEN);
+    const after = new Date("2026-12-19T00:00:00.000Z");
+    await notes.completeEnrichment("n1", { ...PARSED, due: "2026-12-20T00:00:00.000Z" }, after);
+    expect((await notes.get("n1"))?.due).toBe(WHEN.due);
+  });
+
+  it("don't come back after the user clears them", async () => {
+    await notes.create("x", { id: "n1", now: NOW });
+    await notes.setDetails("n1", { due: { due: WHEN.due, due_confidence: "exact" } });
+    await notes.setDetails("n1", { due: null, recurrence: null });
+    await notes.setWhen("n1", WHEN);
+    await notes.completeEnrichment("n1", { ...PARSED, ...WHEN }, NOW);
+    expect(await notes.get("n1")).toMatchObject({
+      due: null,
+      due_confidence: "none",
+      recurrence: null,
+      remind_before: null,
+    });
+  });
+
+  it("keep a reminder time the user picked", async () => {
+    await notes.create("x", { id: "n1", now: NOW });
+    await notes.setWhen("n1", WHEN);
+    await notes.setDetails("n1", { remind_before: 60, snoozed_until: null }, NOW);
+    await notes.completeEnrichment("n1", { ...PARSED, ...WHEN }, NOW);
+    expect(await notes.get("n1")).toMatchObject({
+      remind_before: 60,
+      armed_at: NOW.toISOString(),
+    });
+    await expect(notes.setDetails("n1", { remind_before: 1.5 })).rejects.toBeInstanceOf(RangeError);
+  });
+});
+
+describe("migration 7", () => {
+  it("keeps every note as it was and sets nothing off", () => {
+    const old = new Database(":memory:");
+    applyMigrations(old, 6);
+    const insert = old.prepare(
+      `INSERT INTO notes (id, raw_text, due, due_confidence, recurrence, enrichment_status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, '2026-01-01T00:00:00.000Z')`,
+    );
+    insert.run("past", "call mom", "2020-01-01T17:00:00.000Z", "exact", null, "done");
+    insert.run("ahead", "taxes", "2999-01-01T17:00:00.000Z", "fuzzy", "yearly", "done");
+    insert.run("byhand", "rent", "2999-01-01T17:00:00.000Z", "fuzzy", "monthly", "pending");
+    insert.run("plain", "milk", null, "none", null, "failed");
+    const before = old.prepare("SELECT * FROM notes ORDER BY id").all() as object[];
+    applyMigrations(old);
+    const after = old.prepare("SELECT * FROM notes ORDER BY id").all() as Note[];
+    expect(after).toMatchObject(before);
+    const by = new Map(after.map((n) => [n.id, n]));
+    expect(by.get("past")?.reminded_at).not.toBeNull();
+    expect(by.get("ahead")).toMatchObject({ reminded_at: null, edited: 0 });
+    // Only the user could have dated a note that wasn't sorted yet.
+    expect(by.get("byhand")?.edited).toBe(EDITED.due | EDITED.recurrence);
+    expect(by.get("plain")).toMatchObject({ reminded_at: null, edited: 0, remind_before: null });
   });
 });
 

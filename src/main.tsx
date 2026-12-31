@@ -1,8 +1,6 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { NoteStatus } from "./domain/note";
-import type { NoteDetails } from "./db/notes";
 import { CaptureWindow } from "./capture/CaptureWindow";
 import {
   hideCapture,
@@ -14,29 +12,28 @@ import {
 } from "./capture/bridge";
 import { createNotesRepository } from "./db/notes";
 import { createThreadsRepository } from "./db/threads";
-import { appendBullet, matchThreadTarget, parseThreadCapture } from "./threads/capture";
-import { templateFor } from "./threads/templates";
-import { noteLabel } from "./main-window/groups";
 import { tauriDriver, warmUp } from "./db/tauriDriver";
+import { onModelCheckRequested, reportModelStatus } from "./enrichment/statusBridge";
 import { MainApp } from "./main-window/MainApp";
 import { onNotesChanged } from "./main-window/bridge";
+import { createPendingDeletes } from "./main-window/pendingDeletes";
 import { cropOut, expandMini, fitMiniHeight, onMiniShown } from "./mini/bridge";
 import { MiniWindow } from "./mini/MiniWindow";
+import { createNotesService } from "./notes/service";
 import {
+  notificationsReady,
+  onDoneRequested,
   onNotificationFired,
   onSnoozeRequested,
   setNotificationSchedule,
 } from "./notifications/bridge";
 import { DIGEST_ID, digestSettings } from "./notifications/digest";
-import { snoozeUntil } from "./domain/snooze";
 import { createSyncReminders } from "./notifications/schedule";
-import { nextOccurrence } from "./domain/recurrence";
 import { onSettingsChanged } from "./settings/bridge";
 import { watchForUpdates } from "./update/install";
 
 const notes = createNotesRepository(tauriDriver);
 const threads = createThreadsRepository(tauriDriver);
-const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 const label = getCurrentWindow().label;
 const isCapture = label === "capture";
 const isMini = label === "mini";
@@ -54,8 +51,31 @@ async function readDigest() {
   return digestSettings(settings === null ? {} : parseSettings(settings));
 }
 
+/** Reads dates out of text. Loaded lazily so chrono doesn't slow a window down. */
+const loadReader = () => import("./llm/title").then(({ readText }) => readText);
+
+const service = createNotesService({
+  notes,
+  threads,
+  loadReader,
+  // Enrichment runs in the capture window.
+  enqueue: (id) => {
+    if (isCapture) void enrichment.then((e) => e?.enqueue(id));
+    else notifyNoteSaved(id);
+  },
+  // Every window hears this one; the capture window also updates the reminders.
+  changed: notifyNotesChanged,
+});
+
+/** What the live date preview needs: the date in what is being typed right now. */
+async function readNow(text: string) {
+  const read = await loadReader();
+  return read(text, new Date(), Intl.DateTimeFormat().resolvedOptions().timeZone);
+}
+
 // Reminders and the next daily digest are recomputed from the database after
 // every change; the Rust side keeps the timers (see src-tauri/src/notifications.rs).
+// Only the capture window does this: it lives as long as the app.
 const syncReminders = createSyncReminders({
   listNotes: () => notes.list(),
   listThreads: () => threads.list(),
@@ -63,16 +83,18 @@ const syncReminders = createSyncReminders({
   digest: readDigest,
 });
 
-function onNoteChanged() {
-  notifyNotesChanged();
-  void syncReminders();
-}
+/** Dates for notes from before flow read them without a model, once per launch. */
+const caughtUp = isCapture
+  ? service.catchUp().catch((err: unknown) => {
+      console.warn("flow: could not read the dates of older notes", err);
+    })
+  : Promise.resolve();
 
 if (isCapture) {
   warmUp();
-  // Restore reminders on startup. The capture window lives as long as the app.
-  void syncReminders();
-  // Any window changed notes (an import, an edit): bring reminders up to date.
+  // Restore reminders on startup.
+  void caughtUp.then(syncReminders);
+  // Any window changed notes (a new one, an import, an edit): bring reminders up to date.
   onNotesChangedEvent(() => void syncReminders());
   // A backup of every note, at most one a day (see src-tauri/src/backup.rs).
   void Promise.all([import("./data/actions"), import("./data/bridge")])
@@ -100,11 +122,14 @@ if (isCapture) {
 // Enrichment runs in the capture window, which lives as long as the app.
 // Loaded lazily so the LLM code doesn't slow the window down.
 const enrichment = isCapture
-  ? Promise.all([
-      import("./enrichment/start"),
-      import("./enrichment/bridge"),
-      import("./enrichment/ollama"),
-    ])
+  ? caughtUp
+      .then(() =>
+        Promise.all([
+          import("./enrichment/start"),
+          import("./enrichment/bridge"),
+          import("./enrichment/ollama"),
+        ]),
+      )
       .then(([{ startEnrichment }, bridge, { detectOllama }]) =>
         startEnrichment({
           notes,
@@ -113,7 +138,8 @@ const enrichment = isCapture
           detectOllama: () => detectOllama(),
           appleAvailability: bridge.appleAvailability,
           appleRespond: bridge.appleRespond,
-          onChange: onNoteChanged,
+          onChange: notifyNotesChanged,
+          onStatus: reportModelStatus,
         }),
       )
       .catch((err: unknown) => {
@@ -129,67 +155,49 @@ if (isCapture) {
     void enrichment.then((e) => e?.reload());
     void syncReminders();
   });
-  // A snooze button on a banner. The capture window owns the schedule.
-  onSnoozeRequested((id, option) => {
-    const until = snoozeUntil(option, new Date(), timeZone()).toISOString();
-    notes.setDetails(id, { snoozed_until: until }).then(onNoteChanged, (err: unknown) => {
-      console.warn(`flow: could not snooze ${id}`, err);
+  // The main window asks after a model: look again if there was none.
+  onModelCheckRequested(() => {
+    void enrichment.then(async (e) => {
+      await e?.recheck();
+      if (e) reportModelStatus(e.status);
     });
   });
-  // The digest went out: schedule tomorrow's.
-  onNotificationFired((id) => {
-    if (id === DIGEST_ID) void syncReminders();
+  // Buttons on a banner. The capture window owns the schedule.
+  const failed = (what: string) => (err: unknown) => console.warn(`flow: could not ${what}`, err);
+  onSnoozeRequested((id, option) => {
+    service.snooze(id, option).catch(failed(`snooze ${id}`));
   });
-}
-
-// Notes typed into the main window's own field: enrich them here too.
-if (isCapture) {
+  onDoneRequested((id) => {
+    service.finish(id).catch(failed(`mark ${id} done`));
+  });
+  // One went out: don't send it again, and schedule the next digest.
+  onNotificationFired((id) => {
+    syncReminders.fired(id);
+    const marked = id === DIGEST_ID ? Promise.resolve() : notes.markReminded(id);
+    void marked.catch(failed(`remember the reminder of ${id}`)).then(syncReminders);
+  });
+  notificationsReady();
+  // Notes typed into the main window's own field: enrich them here too.
   onNoteSaved((id) => void enrichment.then((e) => e?.enqueue(id)));
 }
 
-/** The open reminder "for Sam meeting: …" points at, or null (see threads/capture.ts). */
-async function threadTargetOf(text: string) {
-  const capture = parseThreadCapture(text);
-  if (!capture) return null;
-  const target = matchThreadTarget(await notes.list(), capture.target);
-  return target ? { note: target, line: capture.text } : null;
-}
-
-/** The label of the reminder whose thread `text` would go to, for the capture bar. */
-async function threadLabel(text: string) {
-  const target = await threadTargetOf(text);
-  return target ? noteLabel(target.note) : null;
-}
-
-/**
- * Saves what was typed in the capture bar or the main window's field. "for Sam
- * meeting: ask about budget" adds a line to that reminder's thread when exactly
- * one open reminder matches; anything else becomes a note.
- */
-async function saveNote(text: string) {
-  const target = await threadTargetOf(text);
-  if (target) {
-    const thread = await threads.get(target.note.id);
-    const body = thread && thread.body.trim() !== "" ? thread.body : templateFor(target.note);
-    await threads.save(target.note.id, appendBullet(body, target.line));
-    notifyNotesChanged();
-    void syncReminders();
-    return target.note;
-  }
-  return createNote(text);
-}
-
-/** Saves a note and queues it for enrichment (same path in both windows). */
-async function createNote(text: string) {
-  const note = await notes.create(text);
-  notifyNotesChanged();
-  if (isCapture) void enrichment.then((e) => e?.enqueue(note.id));
-  else notifyNoteSaved(note.id);
-  return note;
-}
+// Deletes whose undo window was cut short by quitting happen now.
+const pendingDeletes = createPendingDeletes(localStorage);
+const deletesDone =
+  isCapture || isMini
+    ? Promise.resolve()
+    : Promise.all(
+        pendingDeletes.list().map((id) =>
+          service.deleteNote(id).then(
+            () => pendingDeletes.remove(id),
+            (err: unknown) => console.warn(`flow: could not finish deleting ${id}`, err),
+          ),
+        ),
+      );
 
 /** Clears notes archived more than 30 days ago, then lists the rest. */
 async function loadNotes() {
+  await deletesDone;
   try {
     await notes.purgeArchived();
   } catch (err) {
@@ -197,50 +205,20 @@ async function loadNotes() {
   }
   return notes.list();
 }
-/** Deletes a note for good; an open one also leaves the crop-out window and the reminders. */
-async function deleteNote(id: string) {
-  await notes.deleteNote(id);
-  onNoteChanged();
-}
-/**
- * Ticks or reopens a note. Ticking a repeating note archives it and adds the
- * next one: resolves to that note's id (for undo).
- */
-async function setNoteStatus(id: string, status: NoteStatus, doneAt?: string) {
-  let nextId: string | null = null;
-  const note = status === "done" ? await notes.get(id) : null;
-  const now = new Date();
-  const next = note ? nextOccurrence(note, now, timeZone()) : null;
-  if (note?.status === "open" && next) {
-    nextId = (await notes.completeRecurring(id, next, now))?.id ?? null;
-  } else {
-    await notes.setStatus(id, status, doneAt === undefined ? now : new Date(doneAt));
-  }
-  // The other list (main or crop-out) reloads when it is next shown; tell it now too.
-  notifyNotesChanged();
-  void syncReminders();
-  return nextId;
-}
-async function undoRepeat(id: string, nextId: string) {
-  await notes.undoRecurring(id, nextId);
-  notifyNotesChanged();
-  void syncReminders();
-}
+
 // Tell the other windows (and the reminder schedule) a while after the last
 // keystroke in a thread, not on every save.
 let threadNotice: ReturnType<typeof setTimeout> | null = null;
-async function saveThread(noteId: string, body: string) {
-  await threads.save(noteId, body);
-  if (threadNotice) clearTimeout(threadNotice);
-  threadNotice = setTimeout(() => {
-    threadNotice = null;
-    notifyNotesChanged();
-    void syncReminders();
-  }, 1500);
-}
-async function setNoteDetails(id: string, details: NoteDetails) {
-  await notes.setDetails(id, details);
-  void syncReminders();
+async function saveThread(noteId: string, body: string, base: string) {
+  const saved = await service.saveThread(noteId, body, base);
+  if (body !== base) {
+    if (threadNotice) clearTimeout(threadNotice);
+    threadNotice = setTimeout(() => {
+      threadNotice = null;
+      notifyNotesChanged();
+    }, 1500);
+  }
+  return saved;
 }
 
 const root = ReactDOM.createRoot(document.getElementById("root") as HTMLElement);
@@ -249,19 +227,20 @@ root.render(
   <React.StrictMode>
     {isCapture ? (
       <CaptureWindow
-        save={saveNote}
+        save={service.saveNote}
         hide={hideCapture}
         onShown={onCaptureShown}
-        threadTarget={threadLabel}
+        threadTarget={service.threadLabel}
+        readWhen={readNow}
       />
     ) : isMini ? (
       <MiniWindow
         loadNotes={() => notes.list()}
-        setStatus={setNoteStatus}
+        setStatus={service.setStatus}
         onNotesChanged={onNotesChanged}
         onShown={onMiniShown}
         expand={() => void expandMini()}
-        snooze={(id, until) => notes.setDetails(id, { snoozed_until: until }).then(onNoteChanged)}
+        snooze={(id, until) => service.setDetails(id, { snoozed_until: until })}
         fitHeight={fitMiniHeight}
         loadThreads={() => threads.list()}
         saveThread={saveThread}
@@ -269,17 +248,20 @@ root.render(
     ) : (
       <MainApp
         loadNotes={loadNotes}
-        setStatus={setNoteStatus}
-        undoRepeat={undoRepeat}
-        deleteNote={deleteNote}
-        addNote={saveNote}
-        setDetails={setNoteDetails}
+        setStatus={service.setStatus}
+        deleteNote={service.deleteNote}
+        pendingDeletes={pendingDeletes}
+        addNote={service.saveNote}
+        setDetails={service.setDetails}
         onNotesChanged={onNotesChanged}
         cropOut={() => void cropOut()}
         loadThreads={() => threads.list()}
         saveThread={saveThread}
+        rewordLinked={service.rewordLinked}
         markPrompted={(id) => threads.markPrompted(id)}
-        createNote={createNote}
+        createNote={service.createNote}
+        retryNote={notifyNoteSaved}
+        readWhen={readNow}
       />
     )}
   </React.StrictMode>,

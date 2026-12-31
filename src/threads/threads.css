@@ -315,3 +315,10 @@
     animation: none;
   }
 }
+
+/* On a page with nothing on it yet. */
+.thread-tip {
+  margin: 28px 0 0;
+  font-size: 12px;
+  opacity: 0.55;
+}

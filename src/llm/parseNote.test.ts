@@ -39,6 +39,7 @@ describe("parseNote", () => {
         due: "2026-12-11T17:00:00.000Z",
         due_confidence: "fuzzy",
         recurrence: null,
+        remind_before: null,
       },
     });
     expect(calls).toHaveLength(1);
@@ -59,6 +60,19 @@ describe("parseNote", () => {
         due: "2026-12-14T17:00:00.000Z",
         due_confidence: "fuzzy",
       },
+    });
+  });
+
+  it("leaves the reminder phrase out of the prompt and the title", async () => {
+    const { provider, calls } = scripted(
+      JSON.stringify({ title: "Turn in homework", domain: "school" }),
+    );
+    const text = "turn in homework tomorrow 9am, remind me at 7am";
+    const result = await createParseNote(provider)(text, NOW, TZ);
+    expect(calls[0]?.messages.at(-1)?.content).toBe(notePrompt("turn in homework tomorrow 9am"));
+    expect(result).toMatchObject({
+      ok: true,
+      note: { title: "Turn in homework", due: "2026-12-11T17:00:00.000Z", remind_before: 120 },
     });
   });
 

@@ -19,12 +19,20 @@ function replaceAt(blocks: readonly Block[], index: number, ...items: Block[]): 
  * Enter at `caret` in line `index`. An empty bullet or checkbox ends the list:
  * an indented one moves out a level, else it becomes plain text. Otherwise the
  * line splits and the new line carries on the same kind (a heading is
- * followed by text). A ticked checkbox's new line starts unticked.
+ * followed by text). A ticked checkbox's new line starts unticked. Selected text
+ * (`caret` to `end`) is replaced.
  */
-export function splitAt(blocks: readonly Block[], index: number, caret: number): Edit | null {
-  const b = blocks[index];
-  if (!b) return null;
-  if ((b.kind === "bullet" || b.kind === "check") && b.text.trim() === "") {
+export function splitAt(
+  blocks: readonly Block[],
+  index: number,
+  caret: number,
+  end = caret,
+): Edit | null {
+  const line = blocks[index];
+  if (!line) return null;
+  const b =
+    end > caret ? { ...line, text: line.text.slice(0, caret) + line.text.slice(end) } : line;
+  if (end === caret && (b.kind === "bullet" || b.kind === "check") && b.text.trim() === "") {
     const next: Block =
       b.indent > 0 ? { ...b, indent: b.indent - 1 } : { ...b, kind: "text", link: null };
     return { blocks: replaceAt(blocks, index, next), focus: { index, caret: 0 } };
@@ -33,7 +41,7 @@ export function splitAt(blocks: readonly Block[], index: number, caret: number):
   if (caret === 0 && b.text !== "") {
     const empty = block(b.kind === "heading" ? "text" : b.kind, "", { indent: b.indent });
     return {
-      blocks: [...blocks.slice(0, index), empty, ...blocks.slice(index)],
+      blocks: replaceAt(blocks, index, empty, b),
       focus: { index: index + 1, caret: 0 },
     };
   }

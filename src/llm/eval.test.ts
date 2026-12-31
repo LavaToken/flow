@@ -25,7 +25,14 @@ const CASE: EvalCase = {
 
 const ok = (title: string, domain: EvalCase["domain"], due: string | null): ParseResult => ({
   ok: true,
-  note: { title, domain, due, due_confidence: due ? "exact" : "none", recurrence: null },
+  note: {
+    title,
+    domain,
+    due,
+    due_confidence: due ? "exact" : "none",
+    recurrence: null,
+    remind_before: null,
+  },
 });
 
 describe("parseEvalCases", () => {

@@ -6,8 +6,8 @@ export interface ThreadReaderProps {
   body: string;
   /** A linked checkbox's reminder status, or null when it is gone. */
   statusOf: (id: string) => "open" | "done" | null;
-  /** Saves the body after a checkbox was ticked here. */
-  save: (body: string) => void;
+  /** Saves the body after a checkbox was ticked here; `base` is the body it was ticked in. */
+  save: (body: string, base: string) => void;
   /** Ticks or reopens the reminder behind a linked checkbox. */
   onToggleLinked: (id: string, done: boolean) => void;
   /** Escape, ← or Backspace. */
@@ -34,17 +34,23 @@ export function ThreadReader({ body, statusOf, save, onToggleLinked, onBack }: T
     items.current.get(at)?.scrollIntoView({ block: "nearest" });
   }, [at]);
 
-  const latest = useRef({ blocks, steps, at, statusOf, save, onToggleLinked, onBack });
+  const latest = useRef({ body, blocks, steps, at, statusOf, save, onToggleLinked, onBack });
   useEffect(() => {
-    latest.current = { blocks, steps, at, statusOf, save, onToggleLinked, onBack };
+    latest.current = { body, blocks, steps, at, statusOf, save, onToggleLinked, onBack };
   });
 
   function toggle(index: number) {
-    const { blocks: all, statusOf: status, save: write, onToggleLinked: link } = latest.current;
+    const {
+      body: base,
+      blocks: all,
+      statusOf: status,
+      save: write,
+      onToggleLinked: link,
+    } = latest.current;
     const b = all[index];
     if (!b || b.kind !== "check") return;
     const checked = !isChecked(b, status);
-    write(serializeBlocks(all.map((x, i) => (i === index ? { ...x, checked } : x))));
+    write(serializeBlocks(all.map((x, i) => (i === index ? { ...x, checked } : x))), base);
     if (b.link) link(b.link, checked);
   }
   const toggleRef = useRef(toggle);

@@ -21,11 +21,45 @@ function note(id: string, overrides: Partial<Note> = {}): Note {
     urgency: null,
     recurrence: null,
     snoozed_until: null,
+    remind_before: null,
+    armed_at: null,
+    reminded_at: null,
+    recurrence_day: null,
+    repeat_of: null,
+    edited: 0,
     ...overrides,
   };
 }
 
 describe("remindersFor", () => {
+  it("doesn't wait for enrichment", () => {
+    for (const enrichment_status of ["pending", "failed"] as const) {
+      expect(remindersFor([note("a", { enrichment_status })], NOW, TZ)).toHaveLength(1);
+    }
+  });
+
+  it("sends an early reminder that names the due time", () => {
+    const [soon] = remindersFor([note("a", { remind_before: 30 })], NOW, TZ, "en-US");
+    expect(soon).toMatchObject({
+      at_ms: Date.parse("2026-12-14T23:00:00.000Z"),
+      body: "Due 3:30 PM, in 30 min",
+    });
+    const [eve] = remindersFor(
+      [note("a", { due: "2026-12-16T23:30:00.000Z", remind_before: 1440 })],
+      NOW,
+      TZ,
+      "en-US",
+    );
+    expect(eve?.body).toBe("Due Wed 3:30 PM");
+  });
+
+  it("still sends one missed while the Mac slept", () => {
+    const missed = note("a", { due: "2026-12-14T03:00:00.000Z" });
+    expect(remindersFor([missed], NOW, TZ, "en-US")).toMatchObject([
+      { at_ms: Date.parse("2026-12-14T03:00:00.000Z"), body: "Was due 7:00 PM" },
+    ]);
+  });
+
   it("creates one reminder per open, enriched note with a future exact due time", () => {
     expect(remindersFor([note("a", { title: "Advisor call" })], NOW, TZ, "en-US")).toEqual([
       {
@@ -40,11 +74,10 @@ describe("remindersFor", () => {
 
   it.each([
     ["done notes", { status: "done" }],
-    ["un-enriched notes", { enrichment_status: "pending" }],
     ["notes with due_confidence none", { due_confidence: "none" }],
     ["no due date", { due: null, due_confidence: "none" }],
-    ["past due times", { due: "2026-12-14T03:59:00.000Z" }],
-    ["due exactly now", { due: NOW.toISOString() }],
+    ["times over for more than a day", { due: "2026-12-13T03:59:00.000Z" }],
+    ["ones already sent", { due: NOW.toISOString(), reminded_at: NOW.toISOString() }],
   ] as [string, Partial<Note>][])("skips %s", (_, overrides) => {
     expect(remindersFor([note("a", overrides)], NOW, TZ)).toEqual([]);
   });
@@ -69,7 +102,7 @@ describe("remindersFor", () => {
         id: "a",
         at_ms: Date.parse(snoozed_until),
         title: "Title a",
-        body: "Snoozed · due 3:30 PM",
+        body: "Snoozed · due Mon 3:30 PM",
         kind: "reminder",
       },
     ]);
@@ -88,8 +121,17 @@ describe("remindersFor", () => {
     expect(undated).toMatchObject({ at_ms: Date.parse(snoozed_until), body: "Snoozed reminder" });
   });
 
-  it("goes back to the due time once a snooze has passed", () => {
-    const [r] = remindersFor([note("a", { snoozed_until: "2026-12-14T03:00:00.000Z" })], NOW, TZ);
+  it("goes back to the due time once a snooze has gone off", () => {
+    const [r] = remindersFor(
+      [
+        note("a", {
+          snoozed_until: "2026-12-14T03:00:00.000Z",
+          reminded_at: "2026-12-14T03:00:00.100Z",
+        }),
+      ],
+      NOW,
+      TZ,
+    );
     expect(r?.at_ms).toBe(Date.parse("2026-12-14T23:30:00.000Z"));
   });
 
@@ -132,6 +174,30 @@ describe("createSyncReminders", () => {
       ["a", "reminder"],
       ["flow-digest", "digest"],
     ]);
+  });
+
+  it("keeps a digest missed during sleep until it goes out, the same day", async () => {
+    const setSchedule = vi.fn<(reminders: Reminder[]) => Promise<void>>(async () => {});
+    // Dec 13, 20:00 local: the next digest is Dec 14, 8:00.
+    let now = NOW;
+    const sync = createSyncReminders({
+      listNotes: async () => [note("a")],
+      setSchedule,
+      digest: async () => ({ enabled: true, time: "08:00" }),
+      now: () => now,
+      timeZone: () => TZ,
+    });
+    const digestAt = () =>
+      new Date(
+        setSchedule.mock.lastCall?.[0].find((r) => r.kind === "digest")?.at_ms ?? 0,
+      ).toISOString();
+    await sync();
+    now = new Date("2026-12-14T17:30:00.000Z"); // 9:30 local
+    await sync();
+    expect(digestAt()).toBe("2026-12-14T16:00:00.000Z");
+    sync.fired("flow-digest");
+    await sync();
+    expect(digestAt()).toBe("2026-12-15T16:00:00.000Z");
   });
 
   it("runs syncs one at a time, in order", async () => {

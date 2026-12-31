@@ -27,3 +27,12 @@ export const SNOOZE_EVENT = "notes://snooze";
 
 /** Sent (by Rust) to the capture window with a notification's id after it fires. */
 export const NOTIFICATION_FIRED_EVENT = "notifications://fired";
+
+/** Sent (by Rust) to the capture window with a note id when Done is pressed on its banner. */
+export const DONE_EVENT = "notes://done";
+
+/** Sent by the capture window when whether notes can be sorted changes (src/enrichment/status.ts). */
+export const MODEL_STATUS_EVENT = "model://status";
+
+/** Asks the capture window to look for a model again and send MODEL_STATUS_EVENT. */
+export const MODEL_CHECK_EVENT = "model://check";

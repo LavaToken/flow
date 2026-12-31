@@ -9,9 +9,14 @@ import {
   type ReactNode,
 } from "react";
 import type { NoteDetails } from "../db/notes";
+import { describeReminderAt, describeWhen } from "../domain/describeWhen";
+import { isComposing } from "../domain/keys";
 import { RECURRENCE_LABELS, type Note, type NoteStatus } from "../domain/note";
+import type { When } from "../domain/parser";
+import { describeRemindBefore, nextReminder } from "../domain/reminder";
 import { formatSnooze, snoozedUntil, snoozeUntil, type SnoozeOption } from "../domain/snooze";
 import type { Thread } from "../domain/thread";
+import { describeFailure, type ModelStatus } from "../enrichment/status";
 import { DIGEST_ID } from "../notifications/digest";
 import { plainText } from "../threads/blocks";
 import { checkCounts, linkParents, shouldPromptNotes, threadsByNote } from "../threads/summary";
@@ -35,10 +40,13 @@ import { dueLabel, groupNotes, isUnsorted, noteLabel } from "./groups";
 import { LEAVE_MS, prefersReducedMotion, usePresence } from "./motion";
 import { NewNote } from "./NewNote";
 import { DeleteConfirm } from "./DeleteConfirm";
+import { DiscardConfirm } from "./DiscardConfirm";
 import { DoneControl } from "./DoneControl";
 import { NotePanel } from "./NotePanel";
 import { ThreadLayer } from "./ThreadLayer";
 import { SearchBar } from "./SearchBar";
+import { Titlebar } from "./Titlebar";
+import type { PendingDeletes } from "./pendingDeletes";
 import { UNDO_TOAST_MS, useUndo, type UndoEntry } from "./undo";
 import { UndoToast } from "./UndoToast";
 import { UrgencyMark } from "./UrgencyMark";
@@ -49,13 +57,13 @@ export interface MainWindowProps {
   /**
    * Marking a note done archives it (after ARCHIVE_DELAY_MS in the list).
    * `doneAt` (ISO) keeps an earlier archive time when undo archives a note again.
-   * Ticking a repeating note resolves to the id of the next one it added.
+   * Ticking a repeating note adds the next one; reopening it takes that back.
    */
   setStatus: (id: string, status: NoteStatus, doneAt?: string) => Promise<unknown>;
-  /** Takes back ticking a repeating note: removes `nextId` and reopens `id`. */
-  undoRepeat?: (id: string, nextId: string) => Promise<void>;
   /** Permanently deletes a note, open or archived. */
   deleteNote: (id: string) => Promise<void>;
+  /** Remembers deletes whose undo window is open, in case flow quits first. */
+  pendingDeletes?: PendingDeletes;
   /** Ask before deleting an open note from its row. Default true. */
   confirmDelete?: boolean;
   /** Remembers "Don't remind me again" (`confirmDelete` turns false). */
@@ -75,9 +83,10 @@ export interface MainWindowProps {
   hotkey?: string | null;
   /**
    * The settings form, shown in this window over the list (gear button,
-   * Cmd/Ctrl+,). Without it there is no settings button.
+   * Cmd/Ctrl+,). Without it there is no settings button. It reports unsaved
+   * changes to `onDirtyChange`, so leaving asks first.
    */
-  renderSettings?: () => ReactNode;
+  renderSettings?: (onDirtyChange: (dirty: boolean) => void) => ReactNode;
   /** Subscribes to "show settings" from outside (the tray); returns an unsubscribe function. */
   onSettingsRequested?: (callback: () => void) => () => void;
   /**
@@ -95,8 +104,13 @@ export interface MainWindowProps {
    * threads: no "+" on hover, no thread page.
    */
   loadThreads?: () => Promise<Thread[]>;
-  /** Saves a thread's body (a blank body removes it). */
-  saveThread?: (noteId: string, body: string) => Promise<void>;
+  /**
+   * Saves a thread's body (a blank body removes it), merged with lines added since
+   * `base`; resolves to what is saved now.
+   */
+  saveThread?: (noteId: string, body: string, base: string) => Promise<string>;
+  /** Moves or retitles the reminder behind a thread checkbox whose words changed. */
+  rewordLinked?: (id: string, before: string, after: string) => Promise<void>;
   /** Records that the "Add notes?" prompt after an event was acted on. */
   markPrompted?: (noteId: string) => Promise<void>;
   /**
@@ -104,6 +118,24 @@ export interface MainWindowProps {
    * its id. Without it, thread checkboxes stay checklist items.
    */
   createNote?: (text: string) => Promise<{ id: string }>;
+  /** Whether notes can be sorted; null until known. */
+  modelStatus?: ModelStatus | null;
+  /** Queues a note that couldn't be sorted again. */
+  retryNote?: (id: string) => void;
+  /** Notifications for flow are off, so reminders don't show. */
+  remindersOff?: boolean;
+  turnOnReminders?: () => Promise<void>;
+  /** Reads the date in a text, and the text without it. */
+  readWhen?: ReadWhen;
+}
+
+type ReadWhen = (text: string) => Promise<When & { title: string }>;
+
+/** A date found in an edited title, offered under the row. */
+interface DateOffer {
+  id: string;
+  label: string;
+  details: NoteDetails;
 }
 
 interface Draft {
@@ -132,8 +164,8 @@ function isField(target: EventTarget | null): boolean {
 export function MainWindow({
   loadNotes,
   setStatus,
-  undoRepeat,
   deleteNote,
+  pendingDeletes,
   confirmDelete = true,
   stopConfirmingDelete,
   addNote,
@@ -149,6 +181,12 @@ export function MainWindow({
   saveThread,
   markPrompted,
   createNote,
+  rewordLinked,
+  modelStatus = null,
+  retryNote,
+  remindersOff = false,
+  turnOnReminders,
+  readWhen,
 }: MainWindowProps) {
   const shortcut = hotkey === null ? null : formatHotkey(hotkey);
   const tz = timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -181,6 +219,11 @@ export function MainWindow({
   const [deleting, setDeleting] = useState<ReadonlySet<string>>(() => new Set());
   const deletes = useRef(
     new Map<string, { timer: ReturnType<typeof setTimeout>; run: () => void }>(),
+  );
+  const [offer, setOffer] = useState<DateOffer | null>(null);
+  /** Notes being sorted again, and the status that was shown when asked: a new one ends it. */
+  const [retrying, setRetrying] = useState<{ ids: ReadonlySet<string>; since: ModelStatus | null }>(
+    { ids: new Set(), since: null },
   );
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<QuickFilter | null>(null);
@@ -318,7 +361,8 @@ export function MainWindow({
           : entry.values;
       let details: NoteDetails;
       try {
-        details = detailsToSave(note, withDayForTime(values, new Date(), tz), tz);
+        const now = new Date();
+        details = detailsToSave(note, withDayForTime(values, now, tz), tz, now);
       } catch (err) {
         setError(`Couldn't save note: ${message(err)}`);
         return null;
@@ -346,6 +390,7 @@ export function MainWindow({
   const editTitle = useCallback(
     (note: Note, caret: number | null = null) => {
       select(note.id);
+      setOffer(null);
       setEditingTitle({ id: note.id, caret });
     },
     [select],
@@ -359,19 +404,58 @@ export function MainWindow({
     if (note) setDraft({ id: note.id, values: draftFromNote(note, tz) });
   }, [commit, setDraft, tz]);
 
+  /** A date typed into a title: offers to set it (the title alone never moves a reminder). */
+  const offerDate = useCallback(
+    async (before: Note, title: string) => {
+      if (!readWhen || title.trim() === "" || title.trim() === noteLabel(before)) return;
+      try {
+        const [was, is] = await Promise.all([readWhen(noteLabel(before)), readWhen(title)]);
+        const label = describeWhen(is, new Date(), tz);
+        if (label === null || is.due === null || is.due_confidence === "none") return;
+        if (is.due === was.due || is.due === before.due) return;
+        setOffer({
+          id: before.id,
+          label,
+          details: {
+            due: { due: is.due, due_confidence: is.due_confidence },
+            ...(is.remind_before === null ? {} : { remind_before: is.remind_before }),
+            ...(is.recurrence === null ? {} : { recurrence: is.recurrence }),
+            ...(is.title.trim() === "" ? {} : { title: is.title }),
+          },
+        });
+      } catch (err) {
+        console.warn("flow: could not read the date in a title", err);
+      }
+    },
+    [readWhen, tz],
+  );
+  const acceptOffer = useCallback(
+    (found: DateOffer) => {
+      setOffer(null);
+      const note = notesRef.current?.find((n) => n.id === found.id);
+      if (!note) return;
+      const saved = saveDetails(note, found.details);
+      if (draftRef.current?.id === note.id)
+        setDraft({ id: note.id, values: draftFromNote(saved, tz) });
+    },
+    [saveDetails, setDraft, tz],
+  );
+
   /** Ends in-place title editing, saving the new title or putting the old one back. */
   const finishTitle = useCallback(
     (save: boolean) => {
       setEditingTitle(null);
       const entry = draftRef.current;
       if (save || !entry) {
+        const before = entry && notesRef.current?.find((n) => n.id === entry.id);
         saveDraft();
+        if (before) void offerDate(before, entry.values.title);
         return;
       }
       const note = notesRef.current?.find((n) => n.id === entry.id);
       if (note) setDraft({ id: entry.id, values: { ...entry.values, title: noteLabel(note) } });
     },
-    [saveDraft, setDraft],
+    [saveDraft, setDraft, offerDate],
   );
 
   const revertDraft = useCallback(() => {
@@ -443,15 +527,14 @@ export function MainWindow({
         );
       }
       try {
-        const nextId = await setStatus(note.id, next);
+        await setStatus(note.id, next);
         if (next === "done") {
           pushUndo(
             {
               label: `Done: “${noteLabel(note)}”`,
               undo: async () => {
                 stopLinger(note.id);
-                if (typeof nextId === "string" && undoRepeat) await undoRepeat(note.id, nextId);
-                else await setStatus(note.id, "open");
+                await setStatus(note.id, "open");
                 await reload();
               },
             },
@@ -465,7 +548,7 @@ export function MainWindow({
       }
       await reload();
     },
-    [setNotes, setStatus, undoRepeat, reload, setLinger, stopLinger, select, pushUndo],
+    [setNotes, setStatus, reload, setLinger, stopLinger, select, pushUndo],
   );
 
   const restore = useCallback(
@@ -514,6 +597,7 @@ export function MainWindow({
         setDraft(null);
       }
       markDeleting(note.id, true);
+      pendingDeletes?.add(note.id);
       const entry: UndoEntry = {
         label: `Deleted “${noteLabel(note)}”`,
         undo: () => {
@@ -521,6 +605,7 @@ export function MainWindow({
           if (pending) {
             clearTimeout(pending.timer);
             deletes.current.delete(note.id);
+            pendingDeletes?.remove(note.id);
             markDeleting(note.id, false);
           }
           return Promise.resolve();
@@ -530,6 +615,7 @@ export function MainWindow({
         deletes.current.delete(note.id);
         forgetUndo(entry);
         void deleteNote(note.id)
+          .then(() => pendingDeletes?.remove(note.id))
           .catch((err: unknown) => {
             setError(`Couldn't delete note: ${message(err)}`);
           })
@@ -539,7 +625,7 @@ export function MainWindow({
       deletes.current.set(note.id, { timer: setTimeout(run, UNDO_TOAST_MS), run });
       pushUndo(entry);
     },
-    [deleteNote, reload, markDeleting, pushUndo, forgetUndo, setDraft],
+    [deleteNote, pendingDeletes, reload, markDeleting, pushUndo, forgetUndo, setDraft],
   );
 
   /** The trash icon on an open note: asks first, unless the user turned that off. */
@@ -576,7 +662,25 @@ export function MainWindow({
     select(null);
     setSettingsOpen(true);
   }, [select]);
-  const hideSettings = useCallback(() => setSettingsOpen(false), []);
+  /** Whether the settings form has something unsaved. */
+  const settingsDirty = useRef(false);
+  const onDirtyChange = useCallback((dirty: boolean) => {
+    settingsDirty.current = dirty;
+  }, []);
+  /** Leaving settings with unsaved changes: the prompt is up, and `go` drops them. */
+  const [leaving, setLeaving] = useState<{ go: () => void } | null>(null);
+  const stayInSettings = useCallback(() => setLeaving(null), []);
+  /** Closes settings and does `then`, after asking if that would drop unsaved changes. */
+  const leaveSettings = useCallback((then?: () => void) => {
+    const go = () => {
+      setLeaving(null);
+      setSettingsOpen(false);
+      then?.();
+    };
+    if (settingsDirty.current) setLeaving({ go });
+    else go();
+  }, []);
+  const hideSettings = useCallback(() => leaveSettings(), [leaveSettings]);
   const showArchive = useCallback(() => {
     select(null);
     setSettingsOpen(false);
@@ -631,9 +735,8 @@ export function MainWindow({
 
   useEffect(() => {
     if (!onOpenNoteRequested) return;
-    return onOpenNoteRequested((id) => {
+    const open = (id: string) => {
       setConfirmingId(null);
-      setSettingsOpen(false);
       setArchiveOpen(false);
       setThreadOpen(null);
       if (id === DIGEST_ID) {
@@ -647,8 +750,9 @@ export function MainWindow({
       void reload().then(() => {
         if (notesRef.current?.some((n) => n.id === id && n.status === "open")) select(id);
       });
-    });
-  }, [onOpenNoteRequested, reload, select]);
+    };
+    return onOpenNoteRequested((id) => leaveSettings(() => open(id)));
+  }, [onOpenNoteRequested, leaveSettings, reload, select]);
 
   useEffect(() => {
     if (!renderSettings || !onSettingsRequested) return;
@@ -664,6 +768,13 @@ export function MainWindow({
         if (event.key === "Escape") {
           event.preventDefault();
           cancelDelete();
+        }
+        return;
+      }
+      if (leaving) {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          stayInSettings();
         }
         return;
       }
@@ -783,6 +894,8 @@ export function MainWindow({
     cancelDelete,
     showSettings,
     hideSettings,
+    leaving,
+    stayInSettings,
     hideArchive,
     undoLast,
     threadOpen,
@@ -825,58 +938,53 @@ export function MainWindow({
     return { label: noteLabel(parent), open: () => openThread(parent) };
   }
 
+  function retry(note: Note) {
+    const ids = retrying.since === modelStatus ? retrying.ids : [];
+    setRetrying({ ids: new Set([...ids, note.id]), since: modelStatus });
+    retryNote?.(note.id);
+  }
+
   function onBackgroundClick(event: ReactMouseEvent) {
     if (event.target === event.currentTarget) select(null);
   }
 
   return (
     <>
-      <main className="notes" inert={layerOpen} onClick={onBackgroundClick}>
-        <div className="notes-toolbar">
-          <button
-            type="button"
-            className="notes-tool"
-            aria-label="Archive"
-            title="Archive"
-            onClick={showArchive}
-          >
-            <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-              <rect x="2" y="3" width="12" height="3.2" rx="1" />
-              <path d="M3.2 6.2v6.3a1 1 0 0 0 1 1h7.6a1 1 0 0 0 1-1V6.2M6.5 9h3" />
-            </svg>
-          </button>
-          {renderSettings && (
-            <button
-              type="button"
-              className="notes-tool"
-              aria-label="Settings"
-              title="Settings"
-              onClick={showSettings}
-            >
-              ⚙
-            </button>
-          )}
-          {cropOut && (
-            <button
-              type="button"
-              className="notes-tool"
-              aria-label="Crop out"
-              title="Crop out: a small window that stays on top"
-              onClick={() => {
+      <Titlebar
+        inert={layerOpen}
+        onArchive={showArchive}
+        {...(renderSettings ? { onSettings: showSettings } : {})}
+        {...(cropOut
+          ? {
+              onCropOut: () => {
                 select(null);
                 cropOut();
-              }}
-            >
-              <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-                <rect x="1.75" y="3" width="12.5" height="10" rx="2" />
-                <rect className="is-filled" x="8.25" y="5" width="4.25" height="3.25" rx="0.8" />
-              </svg>
-            </button>
-          )}
-        </div>
+              },
+            }
+          : {})}
+      />
+      <main className="notes" inert={layerOpen} onClick={onBackgroundClick}>
         {error && (
           <p className="notes-error" role="alert">
             {error}
+          </p>
+        )}
+        {remindersOff && visible.some((n) => nextReminder(n, new Date()) !== null) && (
+          <p className="notes-notice" role="status">
+            Reminders are off, so flow can&apos;t notify you.{" "}
+            {turnOnReminders && (
+              <button
+                type="button"
+                className="notes-link"
+                onClick={() => {
+                  turnOnReminders().catch((err: unknown) => {
+                    setError(`Couldn't turn on reminders: ${message(err)}`);
+                  });
+                }}
+              >
+                Turn on
+              </button>
+            )}
           </p>
         )}
         {visible.length > 0 && (
@@ -924,6 +1032,18 @@ export function MainWindow({
             <h2 id={`group-${group.key}`}>
               {group.label} <span className="notes-count">{group.notes.length}</span>
             </h2>
+            {group.key === "unsorted" && modelStatus && modelStatus.state !== "ready" && (
+              <p className="notes-notice" role="status" title={modelStatus.problem ?? undefined}>
+                {modelStatus.state === "none"
+                  ? "No model connected, so new notes stay here."
+                  : "The model isn't answering, so new notes stay here."}{" "}
+                {renderSettings && (
+                  <button type="button" className="notes-link" onClick={showSettings}>
+                    {modelStatus.state === "none" ? "Set one up" : "Check settings"}
+                  </button>
+                )}
+              </p>
+            )}
             <ul role="listbox" aria-labelledby={`group-${group.key}`}>
               {group.notes.map((note) => (
                 <NoteRow
@@ -941,6 +1061,19 @@ export function MainWindow({
                   }
                   snoozedLabel={snoozeLabel(note)}
                   onSnooze={(option) => snooze(note, option)}
+                  reminder={reminderText(note, new Date(), tz)}
+                  failure={
+                    isUnsorted(note) && note.enrichment_status === "failed"
+                      ? {
+                          reason: describeFailure(modelStatus?.failures[note.id]),
+                          retrying: retrying.since === modelStatus && retrying.ids.has(note.id),
+                          onRetry: () => retry(note),
+                        }
+                      : null
+                  }
+                  offer={offer?.id === note.id ? offer.label : null}
+                  onAcceptOffer={() => offer && acceptOffer(offer)}
+                  onDismissOffer={() => setOffer(null)}
                   {...(loadThreads
                     ? {
                         thread: threadSummary(withContent.get(note.id)),
@@ -966,7 +1099,9 @@ export function MainWindow({
           </section>
         ))}
         <div className="notes-dock">
-          {addNote && <NewNote ref={newNoteRef} save={addNote} />}
+          {addNote && (
+            <NewNote ref={newNoteRef} save={addNote} {...(readWhen ? { readWhen } : {})} />
+          )}
           {order.length > 0 && (
             <footer className="notes-help">
               <kbd>↑</kbd> <kbd>↓</kbd> move · <kbd>space</kbd> done / reopen · <kbd>enter</kbd>{" "}
@@ -974,7 +1109,7 @@ export function MainWindow({
               {loadThreads && (
                 <>
                   {" "}
-                  · <kbd>t</kbd> thread
+                  · <kbd>t</kbd> notes page
                 </>
               )}
               {addNote && (
@@ -1000,7 +1135,7 @@ export function MainWindow({
           role="dialog"
           aria-label="Settings"
           tabIndex={-1}
-          inert={settings.leaving}
+          inert={settings.leaving || leaving !== null}
         >
           <header className="settings-layer-header">
             <h1>Settings</h1>
@@ -1008,7 +1143,7 @@ export function MainWindow({
               Done
             </button>
           </header>
-          {renderSettings()}
+          <SettingsSlot render={renderSettings} onDirtyChange={onDirtyChange} />
         </div>
       )}
       {archive.mounted && (
@@ -1046,13 +1181,14 @@ export function MainWindow({
             const note = (notes ?? []).find((n) => n.id === threadShown.id);
             return note ? (dueLabel(note, new Date(), tz)?.text ?? null) : null;
           })()}
-          save={(body) => saveThread?.(threadShown.id, body) ?? Promise.resolve()}
+          save={(body, base) => saveThread?.(threadShown.id, body, base) ?? Promise.resolve(body)}
           statusOf={statusOf}
           onToggleLinked={(id, done) => {
             const linked = notesRef.current?.find((n) => n.id === id);
             if (linked && (linked.status === "done") !== done) void toggle(linked);
           }}
           {...(createNote ? { createReminder } : {})}
+          {...(rewordLinked ? { rewordReminder: rewordLinked } : {})}
           onError={threadPageError}
           onClose={hideThread}
           tz={tz}
@@ -1068,6 +1204,7 @@ export function MainWindow({
           onDelete={(dontAskAgain) => confirmedDelete(confirming, dontAskAgain)}
         />
       )}
+      {leaving && <DiscardConfirm onBack={stayInSettings} onDiscard={leaving.go} />}
       {history.toast && !settingsOpen && (
         <UndoToast
           key={history.toast.label}
@@ -1077,6 +1214,16 @@ export function MainWindow({
       )}
     </>
   );
+}
+
+function SettingsSlot({
+  render,
+  onDirtyChange,
+}: {
+  render: NonNullable<MainWindowProps["renderSettings"]>;
+  onDirtyChange: (dirty: boolean) => void;
+}) {
+  return render(onDirtyChange);
 }
 
 interface NoteRowProps {
@@ -1104,6 +1251,14 @@ interface NoteRowProps {
   /** "3:40 PM" while snoozed, else null. */
   snoozedLabel: string | null;
   onSnooze: (option: SnoozeOption | null) => void;
+  /** When its reminder goes out; `early`: "30 min before", when that isn't the due time. */
+  reminder: { text: string; early: string | null } | null;
+  /** Why it couldn't be sorted, if so. */
+  failure: { reason: string; retrying: boolean; onRetry: () => void } | null;
+  /** A date found in the edited title, in words. */
+  offer: string | null;
+  onAcceptOffer: () => void;
+  onDismissOffer: () => void;
   /** Threads are on: the thread's checkbox counts, or null when the note has none. */
   thread?: RowThread | null;
   onOpenThread?: () => void;
@@ -1115,6 +1270,17 @@ interface NoteRowProps {
   snippet?: string | null;
   /** The reminder whose thread this one came from. */
   parent?: { label: string; open: () => void } | null;
+}
+
+/** When the note's next reminder goes out, for the row; null without one. */
+function reminderText(note: Note, now: Date, tz: string): NoteRowProps["reminder"] {
+  const next = nextReminder(note, now);
+  if (!next || next.at <= now) return null;
+  const early =
+    note.remind_before && !next.snoozed && next.at.getTime() !== Date.parse(note.due ?? "")
+      ? describeRemindBefore(note.remind_before)
+      : null;
+  return { text: describeReminderAt(next.at, now, tz), early };
 }
 
 /** What a row shows about its thread: open and total checkboxes. */
@@ -1172,6 +1338,11 @@ function NoteRow({
   onRevert,
   snoozedLabel,
   onSnooze,
+  reminder,
+  failure,
+  offer,
+  onAcceptOffer,
+  onDismissOffer,
   thread,
   onOpenThread,
   prompt,
@@ -1191,7 +1362,7 @@ function NoteRow({
     onFinishTitle(save);
   }
   function onTitleKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
-    if (event.nativeEvent.isComposing) return;
+    if (isComposing(event)) return;
     if (event.key === "Enter" || event.key === "Escape") {
       event.preventDefault();
       finish(event.key === "Enter");
@@ -1237,8 +1408,15 @@ function NoteRow({
             {noteLabel(note)}
           </span>
         )}
-        {isUnsorted(note) && note.enrichment_status === "failed" && (
-          <span className="note-tag">couldn&apos;t sort</span>
+        {failure && (
+          <RowButton
+            className="note-tag"
+            label="couldn't sort"
+            title={failure.reason}
+            onClick={onSelect}
+          >
+            couldn&apos;t sort
+          </RowButton>
         )}
         <UrgencyMark urgency={note.urgency} />
         {note.recurrence && (
@@ -1255,7 +1433,7 @@ function NoteRow({
         {parent && (
           <RowButton
             className="note-parent"
-            label={`From the thread of ${parent.label}`}
+            label={`From the notes page of ${parent.label}`}
             onClick={parent.open}
           >
             ↳ {parent.label}
@@ -1274,8 +1452,19 @@ function NoteRow({
           </span>
         )}
         {snoozedLabel && <span className="note-due note-snoozed">Snoozed · {snoozedLabel}</span>}
+        {reminder?.early && (
+          <span className="note-due note-early" title={reminder.text}>
+            <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+              <path d="M8 2.5a3.5 3.5 0 0 0-3.5 3.5v2.5L3 11h10l-1.5-2.5V6A3.5 3.5 0 0 0 8 2.5ZM6.5 13a1.5 1.5 0 0 0 3 0" />
+            </svg>
+            {reminder.early}
+          </span>
+        )}
         {due && (
-          <span className={`note-due${due.state && !snoozedLabel ? ` is-${due.state}` : ""}`}>
+          <span
+            className={`note-due${due.state && !snoozedLabel ? ` is-${due.state}` : ""}`}
+            title={reminder?.text}
+          >
             {due.text}
           </span>
         )}
@@ -1298,9 +1487,9 @@ function NoteRow({
               </RowButton>
             )}
             {onOpenThread && !thread && (
-              <RowButton className="note-action" label="Start a thread" onClick={onOpenThread}>
+              <RowButton className="note-action" label="Add a notes page" onClick={onOpenThread}>
                 <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-                  <path d="M8 3.5v9M3.5 8h9" />
+                  <path d="M4 2.5h5.5l3 3v8H4zM9.5 2.5v3h3M8.2 7.5v4M6.2 9.5h4" />
                 </svg>
               </RowButton>
             )}
@@ -1310,7 +1499,7 @@ function NoteRow({
         {thread && onOpenThread && (
           <RowButton
             className="note-thread"
-            label={thread.open > 0 ? `Open thread (${thread.open} to do)` : "Open thread"}
+            label={thread.open > 0 ? `Open notes page (${thread.open} to do)` : "Open notes page"}
             onClick={onOpenThread}
           >
             <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
@@ -1321,6 +1510,17 @@ function NoteRow({
         )}
       </div>
       {snippet && <p className="note-snippet">{snippet}</p>}
+      {offer && (
+        <p className="note-offer" role="status" onClick={(e) => e.stopPropagation()}>
+          Set the date to {offer}?{" "}
+          <button type="button" className="notes-link" onClick={onAcceptOffer}>
+            Set date
+          </button>{" "}
+          <button type="button" className="notes-link" onClick={onDismissOffer}>
+            No
+          </button>
+        </p>
+      )}
       {panel.mounted && (
         <NotePanel
           noteId={note.id}
@@ -1331,6 +1531,8 @@ function NoteRow({
           onSave={onSave}
           onRevert={onRevert}
           snoozedLabel={snoozedLabel}
+          typed={note.raw_text.trim() === noteLabel(note).trim() ? null : note.raw_text}
+          failure={failure}
           {...(done ? {} : { onSnooze })}
         />
       )}

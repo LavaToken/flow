@@ -2,7 +2,6 @@ import type { DigestSettings as Digest } from "../notifications/digest";
 
 export interface DigestSettingsProps {
   value: Digest;
-  /** Saves at once (like launch at login). */
   onChange: (next: Digest) => void;
   disabled?: boolean;
 }

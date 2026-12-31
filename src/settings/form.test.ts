@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { applyForm, formFromSettings, validateForm } from "./form";
+import { withHotkey, applyForm, formFromSettings, validateForm } from "./form";
 
 describe("settings form", () => {
   it("reads defaults from empty settings", () => {
@@ -9,6 +9,9 @@ describe("settings form", () => {
       base_url: "",
       model: "",
       hotkey: "CmdOrCtrl+Shift+Space",
+      digest: { enabled: true, time: "08:00" },
+      confirm_delete: true,
+      launch_at_login: null,
     });
   });
 
@@ -23,6 +26,7 @@ describe("settings form", () => {
     };
     expect(
       applyForm(settings, {
+        ...formFromSettings(settings),
         provider: "anthropic",
         base_url: "",
         model: " claude-x ",
@@ -37,9 +41,19 @@ describe("settings form", () => {
   it("doesn't write the default hotkey", () => {
     const next = applyForm(
       { capture: { hotkey: "Alt+Space" } },
-      { provider: "anthropic", base_url: "", model: "", hotkey: "CmdOrCtrl+Shift+Space" },
+      { ...formFromSettings({}), provider: "anthropic" },
     );
     expect(next).toEqual({ llm: { provider: "anthropic" } });
+  });
+
+  it("writes only what changed, so other settings never pick a provider", () => {
+    const form = formFromSettings({});
+    expect(applyForm({}, form)).toEqual({});
+    const digest = { enabled: false, time: "08:00" };
+    expect(applyForm({}, { ...form, digest, confirm_delete: false })).toEqual({
+      digest,
+      notes: { confirm_delete: false },
+    });
   });
 
   it("validates the OpenAI-compatible fields", () => {
@@ -48,5 +62,12 @@ describe("settings form", () => {
     expect(validateForm({ ...form, model: "m", base_url: "localhost:11434" })).toMatch(/Base URL/);
     expect(validateForm({ ...form, model: "m", base_url: "http://localhost:11434/v1" })).toBeNull();
     expect(validateForm({ ...form, provider: "anthropic" })).toBeNull();
+  });
+});
+
+describe("withHotkey", () => {
+  it("writes a chosen shortcut, but not the default, so a new default reaches everyone else", () => {
+    expect(withHotkey({}, "Alt+Space")).toEqual({ capture: { hotkey: "Alt+Space" } });
+    expect(withHotkey({ capture: { hotkey: "Alt+Space" } }, "CmdOrCtrl+Shift+Space")).toEqual({});
   });
 });

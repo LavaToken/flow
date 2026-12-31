@@ -1,5 +1,12 @@
 import { z } from "zod";
-import { DOMAINS, DUE_CONFIDENCES, RECURRENCES, URGENCIES, type Note } from "../domain/note";
+import {
+  DOMAINS,
+  DUE_CONFIDENCES,
+  EDITED,
+  RECURRENCES,
+  URGENCIES,
+  type Note,
+} from "../domain/note";
 import type { Thread } from "../domain/thread";
 import { zonedWallClock } from "../domain/time";
 
@@ -13,25 +20,42 @@ export const EXPORT_VERSION = 1;
 
 const iso = z.string().refine((s) => !Number.isNaN(Date.parse(s)), "not a date");
 
-const NoteSchema = z.object({
-  id: z.string().min(1),
-  raw_text: z.string().refine((s) => s.trim().length > 0, "empty"),
-  title: z.string().nullable(),
-  domain: z.enum(DOMAINS).nullable(),
-  due: iso.nullable(),
-  due_confidence: z.enum(DUE_CONFIDENCES),
-  status: z.enum(["open", "done"]),
-  enrichment_status: z.enum(["pending", "done", "failed"]),
-  created_at: iso,
-  done_at: iso.nullable(),
-  urgency: z
-    .number()
-    .refine((n): n is (typeof URGENCIES)[number] => URGENCIES.some((u) => u === n))
-    .nullable(),
-  // Fields added after the first export: missing means unset.
-  recurrence: z.enum(RECURRENCES).nullable().default(null),
-  snoozed_until: iso.nullable().default(null),
-});
+const NoteSchema = z
+  .object({
+    id: z.string().min(1),
+    raw_text: z.string().refine((s) => s.trim().length > 0, "empty"),
+    title: z.string().nullable(),
+    domain: z.enum(DOMAINS).nullable(),
+    due: iso.nullable(),
+    due_confidence: z.enum(DUE_CONFIDENCES),
+    status: z.enum(["open", "done"]),
+    enrichment_status: z.enum(["pending", "done", "failed"]),
+    created_at: iso,
+    done_at: iso.nullable(),
+    urgency: z
+      .number()
+      .refine((n): n is (typeof URGENCIES)[number] => URGENCIES.some((u) => u === n))
+      .nullable(),
+    // Fields added after the first export: missing means unset.
+    recurrence: z.enum(RECURRENCES).nullable().default(null),
+    snoozed_until: iso.nullable().default(null),
+    remind_before: z.number().int().nullable().default(null),
+    armed_at: iso.nullable().default(null),
+    reminded_at: iso.nullable().default(null),
+    recurrence_day: z.number().int().min(1).max(31).nullable().default(null),
+    repeat_of: z.string().nullable().default(null),
+    edited: z.number().int().min(0).optional(),
+  })
+  // Files from before `edited`: only the user could set a date or repeat on a note that
+  // wasn't sorted yet, so sorting it now must keep them (as migration 0007 does).
+  .transform((n) => ({
+    ...n,
+    edited:
+      n.edited ??
+      (n.enrichment_status === "done"
+        ? 0
+        : (n.due === null ? 0 : EDITED.due) | (n.recurrence === null ? 0 : EDITED.recurrence)),
+  }));
 
 const ThreadSchema = z.object({
   note_id: z.string().min(1),
@@ -72,6 +96,7 @@ const CSV_COLUMNS = [
   "urgency",
   "recurrence",
   "snoozed_until",
+  "remind_before",
   "created_at",
   "done_at",
 ] as const satisfies readonly (keyof Note)[];

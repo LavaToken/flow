@@ -9,6 +9,7 @@ import {
   saveSettings,
 } from "../settings/bridge";
 import { confirmDeleteSetting, withConfirmDelete } from "../settings/confirmDelete";
+import { useHealth } from "./useHealth";
 import { MainWindow, type MainWindowProps } from "./MainWindow";
 
 // Loaded on first open: the form pulls in the LLM config code.
@@ -38,6 +39,9 @@ export function MainApp(
     | "renderSettings"
     | "onSettingsRequested"
     | "onOpenNoteRequested"
+    | "modelStatus"
+    | "remindersOff"
+    | "turnOnReminders"
   >,
 ) {
   const [hotkey, setHotkey] = useState<string | null | undefined>(undefined);
@@ -67,10 +71,11 @@ export function MainApp(
     setConfirmDelete(false);
     notifySettingsChanged();
   }, []);
+  const health = useHealth();
   const renderSettings = useCallback(
-    () => (
+    (onDirtyChange: (dirty: boolean) => void) => (
       <Suspense fallback={null}>
-        <SettingsApp />
+        <SettingsApp onDirtyChange={onDirtyChange} />
       </Suspense>
     ),
     [],
@@ -78,6 +83,7 @@ export function MainApp(
   return (
     <MainWindow
       {...props}
+      {...health}
       confirmDelete={confirmDelete}
       stopConfirmingDelete={stopConfirmingDelete}
       renderSettings={renderSettings}

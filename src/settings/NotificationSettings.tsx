@@ -7,26 +7,18 @@ export interface NotificationSettingsProps {
   request: () => Promise<NotificationStatus>;
   /** Opens System Settings › Notifications at flow. */
   openSettings: () => Promise<void>;
-  /** Shows a sample reminder now. */
-  sendTest: () => Promise<void>;
 }
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 /**
  * The Notifications row: whether reminders show as banners, with a button to
- * turn them on or fix them in System Settings, and a test. Rereads the status
+ * turn them on or fix them in System Settings. Rereads the status
  * when the window gains focus (back from System Settings); never polls.
  */
-export function NotificationSettings({
-  status,
-  request,
-  openSettings,
-  sendTest,
-}: NotificationSettingsProps) {
+export function NotificationSettings({ status, request, openSettings }: NotificationSettingsProps) {
   const [current, setCurrent] = useState<NotificationStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [sent, setSent] = useState(false);
 
   const refresh = useCallback(
     () =>
@@ -71,20 +63,6 @@ export function NotificationSettings({
             {described?.action === "open-settings" && (
               <button type="button" onClick={() => void act(openSettings)}>
                 Open System Settings
-              </button>
-            )}
-            {described?.canTest && (
-              <button
-                type="button"
-                className="settings-link"
-                onClick={() =>
-                  void act(async () => {
-                    await sendTest();
-                    setSent(true);
-                  })
-                }
-              >
-                {sent ? "Sent" : "Send a test"}
               </button>
             )}
           </span>

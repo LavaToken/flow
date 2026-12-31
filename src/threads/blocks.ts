@@ -48,9 +48,11 @@ const BULLET = /^[-*] (.*)$/;
 const HEADING = /^#{1,6} (.*)$/;
 
 function parseLine(line: string): Block {
-  const spaces = /^ */.exec(line)?.[0].length ?? 0;
-  const indent = Math.min(MAX_INDENT, Math.floor(spaces / 2));
-  let rest = line.slice(spaces);
+  const lead = /^[ \t]*/.exec(line)?.[0] ?? "";
+  // Two spaces or one tab per level.
+  const width = lead.replace(/\t/g, "  ").length;
+  const indent = Math.min(MAX_INDENT, Math.floor(width / 2));
+  let rest = line.slice(lead.length);
   const check = CHECK.exec(rest);
   if (check) {
     let text = check[2] ?? "";
@@ -76,22 +78,37 @@ function parseLine(line: string): Block {
 export function parseBody(body: string): Block[] {
   const lines = body.replace(/\r\n?/g, "\n").replace(/\n+$/, "").split("\n");
   if (lines.length === 1 && lines[0] === "") return [block("text")];
-  return lines.map(parseLine);
+  const blocks = lines.map(parseLine);
+  // A checkbox once split by a line break left its link on the next line: hand it back.
+  blocks.forEach((b, i) => {
+    const link = b.kind === "text" ? LINK.exec(b.text) : null;
+    if (!link) return;
+    b.text = b.text.slice(0, link.index);
+    const above = blocks[i - 1];
+    if (above?.kind === "check" && above.link === null) above.link = link[1] ?? null;
+  });
+  return blocks;
+}
+
+/** A block is one line: line breaks that got into its text become spaces. */
+export function oneLine(text: string): string {
+  return text.replace(/\s*[\r\n]+\s*/g, " ");
 }
 
 function serializeBlock(b: Block): string {
   const pad = "  ".repeat(b.indent);
+  const text = oneLine(b.text);
   switch (b.kind) {
     case "heading":
-      return `# ${b.text}`;
+      return `# ${text}`;
     case "bullet":
-      return b.text === "" ? `${pad}-` : `${pad}- ${b.text}`;
+      return text === "" ? `${pad}-` : `${pad}- ${text}`;
     case "check": {
       const link = b.link ? ` <!-- flow:${b.link} -->` : "";
-      return `${pad}- [${b.checked ? "x" : " "}] ${b.text}${link}`;
+      return `${pad}- [${b.checked ? "x" : " "}] ${text}${link}`;
     }
     default:
-      return b.text;
+      return text;
   }
 }
 
@@ -99,6 +116,23 @@ function serializeBlock(b: Block): string {
 export function serializeBlocks(blocks: readonly Block[]): string {
   const out = blocks.map(serializeBlock).join("\n");
   return out.replace(/\s+$/, "");
+}
+
+/**
+ * The lines of `body` as blocks, reusing the ones in `current` that say the same,
+ * so the caret stays where it was when a thread changes under the page. Blank lines
+ * at the end of the page (never saved) stay too: the caret may be on one.
+ */
+export function adoptBody(body: string, current: readonly Block[]): Block[] {
+  const known = new Map<string, Block[]>();
+  for (const b of current) {
+    const line = serializeBlock(b).trimEnd();
+    known.set(line, [...(known.get(line) ?? []), b]);
+  }
+  const next = parseBody(body).map((b) => known.get(serializeBlock(b).trimEnd())?.shift() ?? b);
+  let end = current.length;
+  while (end > 0 && current[end - 1]?.kind === "text" && current[end - 1]?.text === "") end -= 1;
+  return [...next, ...current.slice(end).filter((b) => !next.includes(b))];
 }
 
 /**

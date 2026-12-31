@@ -11,6 +11,7 @@ const PARSED: ParsedNote = {
   due: "2026-12-11T20:00:00.000Z",
   due_confidence: "exact",
   recurrence: null,
+  remind_before: null,
 };
 const ok: ParseResult = { ok: true, note: PARSED };
 const providerError: ParseResult = {
@@ -129,6 +130,27 @@ describe("enrichment queue", () => {
     expect(parseNote).toHaveBeenCalledTimes(MAX_PROVIDER_ATTEMPTS);
     expect(sleeps).toEqual([2_000, 4_000, 8_000, 16_000]);
     expect(await notes.get("n1")).toEqual({ ...created, enrichment_status: "failed" });
+  });
+
+  it("tries once while the provider is down, and sorts everything once it is back", async () => {
+    for (const id of ["n1", "n2", "n3"]) await notes.create("x", { id });
+    let up = false;
+    const parseNote = vi.fn<ParseNote>(async () => (up ? ok : providerError));
+    const queue = queueWith(parseNote);
+    queue.enqueue("n1");
+    await queue.idle();
+    expect(queue.down).toBe(true);
+    parseNote.mockClear();
+
+    queue.enqueue("n2");
+    await queue.idle();
+    expect(parseNote).toHaveBeenCalledTimes(1);
+
+    up = true;
+    await queue.retry();
+    await queue.idle();
+    expect(queue.down).toBe(false);
+    expect((await notes.list()).map((n) => n.enrichment_status)).toEqual(["done", "done", "done"]);
   });
 
   it("processes notes one at a time, in order, ignoring duplicates", async () => {

@@ -17,6 +17,12 @@ function note(id: string, title: string, overrides: Partial<Note> = {}): Note {
     urgency: null,
     recurrence: null,
     snoozed_until: null,
+    remind_before: null,
+    armed_at: null,
+    reminded_at: null,
+    recurrence_day: null,
+    repeat_of: null,
+    edited: 0,
     ...overrides,
   };
 }
@@ -30,6 +36,15 @@ describe("parseThreadCapture", () => {
     expect(parseThreadCapture("re the dentist: bring insurance card")).toEqual({
       target: "dentist",
       text: "bring insurance card",
+    });
+  });
+
+  it("doesn't take the colon in a time or a link for the separator", () => {
+    expect(parseThreadCapture("for dinner at 6:30 bring wine")).toBeNull();
+    expect(parseThreadCapture("for class read https://example.com/a")).toBeNull();
+    expect(parseThreadCapture("for the 6:30 dinner: bring wine")).toEqual({
+      target: "6:30 dinner",
+      text: "bring wine",
     });
   });
 

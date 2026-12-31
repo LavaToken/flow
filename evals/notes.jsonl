@@ -19,3 +19,6 @@
 {"text":"ask maya how much money I owe","domain":"personal","due":null,"title":"Ask Maya how much money I owe","now":"2026-12-10T18:00:00Z","tz":"America/Los_Angeles"}
 {"text":"check with dad whether the car needs new tires","domain":"personal","due":null,"title":"Check with Dad whether the car needs new tires","now":"2026-12-10T18:00:00Z","tz":"America/Los_Angeles"}
 {"text":"remind chris that the rent went up","domain":"personal","due":null,"title":"Remind Chris that the rent went up","now":"2026-12-10T18:00:00Z","tz":"America/Los_Angeles"}
+{"text":"call taylor tonight","domain":"personal","due":"2026-12-11T04:00:00.000Z","title":"Call Taylor","now":"2026-12-10T18:00:00Z","tz":"America/Los_Angeles"}
+{"text":"turn in homework tomorrow 9am, remind me at 7am","domain":"school","due":"2026-12-11T17:00:00.000Z","title":"Turn in homework","now":"2026-12-10T18:00:00Z","tz":"America/Los_Angeles"}
+{"text":"read chapters 3 to 5","domain":"school","due":null,"title":"Read chapters 3 to 5","now":"2026-12-10T18:00:00Z","tz":"America/Los_Angeles"}

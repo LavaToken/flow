@@ -3,9 +3,10 @@
  * building one from a key press, and showing one to the user.
  */
 
-export const DEFAULT_HOTKEY = "CmdOrCtrl+Shift+Space";
-
 export const isMac = typeof navigator !== "undefined" && navigator.userAgent.includes("Mac");
+
+/** Matches `DEFAULT_SHORTCUT` in src-tauri/src/capture.rs. */
+export const DEFAULT_HOTKEY = "CmdOrCtrl+Shift+Space";
 
 type KeyPress = Pick<KeyboardEvent, "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">;
 

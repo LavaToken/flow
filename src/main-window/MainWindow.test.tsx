@@ -4,6 +4,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { NoteDetails } from "../db/notes";
 import type { Note, NoteStatus } from "../domain/note";
 import type { Thread } from "../domain/thread";
+import { readText } from "../llm/title";
 import { applyDetails } from "./details";
 import { MainWindow, type MainWindowProps } from "./MainWindow";
 
@@ -36,6 +37,12 @@ function note(id: string, overrides: Partial<Note> = {}): Note {
     urgency: null,
     recurrence: null,
     snoozed_until: null,
+    remind_before: null,
+    armed_at: null,
+    reminded_at: null,
+    recurrence_day: null,
+    repeat_of: null,
+    edited: 0,
     ...overrides,
   };
 }
@@ -174,9 +181,9 @@ describe("MainWindow", () => {
     expect(panel.getByLabelText("Date")).toHaveValue("2099-12-18");
     expect(panel.getByLabelText("Time")).toHaveValue("15:30");
     expect(panel.getByLabelText("Domain")).toHaveValue("career");
-    // The title and the captured text are not shown again in the details.
+    // The title is not shown again in the details.
     expect(panel.queryByRole("textbox")).not.toBeInTheDocument();
-    expect(editor()).not.toHaveTextContent(/Call Jordan|call jordan/);
+    expect(editor()).not.toHaveTextContent(/Call Jordan/);
     expect(screen.queryByLabelText("Title")).not.toBeInTheDocument();
 
     // Moving to another note closes these details and opens that one's.
@@ -429,13 +436,32 @@ describe("MainWindow", () => {
     await waitFor(() => expect(screen.queryByRole("img", { name: /urgency/ })).toBeNull());
   });
 
-  it("crops out from the toolbar, closing the editor first", async () => {
+  it("keeps the tools on the draggable title bar, out of reach while a page is open", async () => {
+    const user = userEvent.setup();
+    setup([note("a")], { cropOut: vi.fn(), renderSettings: () => <p>settings form</p> });
+    await screen.findByText("Title a");
+    const titlebar = screen.getByRole("banner");
+    expect(titlebar).toHaveAttribute("data-tauri-drag-region");
+    const tools = within(titlebar).getAllByRole("button");
+    expect(tools.map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Archive",
+      "Settings",
+      "Mini window",
+    ]);
+    const group = tools[0]?.parentElement;
+    expect(group).not.toHaveAttribute("inert");
+    await user.click(within(titlebar).getByRole("button", { name: "Settings" }));
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeInTheDocument();
+    expect(group).toHaveAttribute("inert");
+  });
+
+  it("crops out from the title bar, closing the editor first", async () => {
     const user = userEvent.setup();
     const cropOut = vi.fn();
     setup([note("a")], { cropOut });
     await user.click(await screen.findByText("Title a"));
     expect(editor()).not.toBeNull();
-    await user.click(screen.getByRole("button", { name: "Crop out" }));
+    await user.click(screen.getByRole("button", { name: "Mini window" }));
     expect(cropOut).toHaveBeenCalledOnce();
     await waitFor(() => expect(selected()).toBeUndefined());
   });
@@ -482,7 +508,11 @@ describe("MainWindow", () => {
     const { setDetails } = setup([note("a")]);
     await user.click(await screen.findByText("Title a"));
     await user.selectOptions(screen.getByLabelText("Repeat"), "Every week");
-    expect(setDetails).toHaveBeenCalledWith("a", { recurrence: "weekly" });
+    expect(setDetails).toHaveBeenCalledWith("a", {
+      recurrence: "weekly",
+      // Without a date it gets its first one, so it reminds from the start.
+      due: { due: expect.any(String) as string, due_confidence: "fuzzy" },
+    });
     expect(await screen.findByRole("img", { name: "Repeats: every week" })).toBeInTheDocument();
   });
 
@@ -512,7 +542,7 @@ describe("MainWindow", () => {
   it("has no crop-out button without cropOut", async () => {
     setup([note("a")]);
     await screen.findByText("Title a");
-    expect(screen.queryByRole("button", { name: "Crop out" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Mini window" })).toBeNull();
   });
 
   it("reloads when notes change elsewhere and unsubscribes on unmount", async () => {
@@ -872,22 +902,6 @@ describe("MainWindow", () => {
       expect(await screen.findByRole("checkbox", { name: "Mark done" })).toBeInTheDocument();
     });
 
-    it("takes back ticking a repeating note through undoRepeat", async () => {
-      const user = userEvent.setup();
-      const undoRepeat = vi.fn(async () => {});
-      const { setStatus } = setup([note("a", { title: "Gym", recurrence: "daily" })], {
-        undoRepeat,
-      });
-      setStatus.mockResolvedValueOnce("next" as never);
-      await user.click(await screen.findByRole("checkbox", { name: "Mark done" }));
-      // Let the tick finish saving (that is when undo learns the next note's id).
-      await waitFor(() => expect(setStatus).toHaveBeenCalledWith("a", "done"));
-      await act(async () => {});
-      (document.activeElement as HTMLElement | null)?.blur();
-      await user.keyboard("{Meta>}z{/Meta}");
-      expect(undoRepeat).toHaveBeenCalledWith("a", "next");
-    });
-
     it("takes back a detail edit with Cmd+Z", async () => {
       const user = userEvent.setup();
       const { setDetails } = setup([note("a", { urgency: 2 })]);
@@ -977,9 +991,12 @@ describe("MainWindow", () => {
     function withThreads(threads: Thread[]) {
       let stored = threads;
       const loadThreads = vi.fn(async () => stored);
-      const saveThread = vi.fn(async (noteId: string, body: string) => {
-        stored = [...stored.filter((t) => t.note_id !== noteId), thread(noteId, body)];
-      });
+      const saveThread = vi.fn<(id: string, body: string, base: string) => Promise<string>>(
+        async (noteId, body) => {
+          stored = [...stored.filter((t) => t.note_id !== noteId), thread(noteId, body)];
+          return body;
+        },
+      );
       const markPrompted = vi.fn(async () => {});
       return { loadThreads, saveThread, markPrompted };
     }
@@ -992,23 +1009,28 @@ describe("MainWindow", () => {
       await user.click(screen.getByRole("button", { name: "Snooze for an hour" }));
       expect(setDetails.mock.lastCall?.[0]).toBe("a");
       expect(typeof setDetails.mock.lastCall?.[1].snoozed_until).toBe("string");
-      expect(screen.getByRole("button", { name: "Start a thread" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Add a notes page" })).toBeInTheDocument();
     });
 
     it("opens a thread page from '+', pre-filled for a meeting, and closes with Escape", async () => {
       const user = userEvent.setup();
       const props = withThreads([]);
       setup([note("a", { title: "Meeting with Sam" })], props);
-      await user.click(await screen.findByRole("button", { name: "Start a thread" }));
-      const page = screen.getByRole("dialog", { name: "Thread: Meeting with Sam" });
+      await user.click(await screen.findByRole("button", { name: "Add a notes page" }));
+      const page = screen.getByRole("dialog", { name: "Notes page: Meeting with Sam" });
       expect(within(page).getAllByRole("textbox", { name: "Heading" })).toHaveLength(3);
       await user.keyboard("budget");
       await user.keyboard("{Escape}");
       await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-      expect(props.saveThread).toHaveBeenCalledWith(
-        "a",
-        "# Agenda\n- budget\n# Questions\n-\n# Notes\n-",
+      // The closing save runs just after the page goes, and an autosave may land mid-word
+      // on a slow machine: wait for the last one, which has everything.
+      await waitFor(() =>
+        expect(props.saveThread.mock.lastCall?.slice(0, 2)).toEqual([
+          "a",
+          "# Agenda\n- budget\n# Questions\n-\n# Notes\n-",
+        ]),
       );
+      expect(props.saveThread.mock.calls[0]?.[2]).toBe("# Agenda\n-\n# Questions\n-\n# Notes\n-");
     });
 
     it("t opens the selected note's thread", async () => {
@@ -1016,7 +1038,7 @@ describe("MainWindow", () => {
       setup([note("a", { title: "First" })], withThreads([]));
       await screen.findByText("First");
       await user.keyboard("{ArrowDown}t");
-      expect(screen.getByRole("dialog", { name: "Thread: First" })).toBeInTheDocument();
+      expect(screen.getByRole("dialog", { name: "Notes page: First" })).toBeInTheDocument();
     });
 
     it("shows that a thread exists, with its open checkboxes", async () => {
@@ -1025,9 +1047,9 @@ describe("MainWindow", () => {
         withThreads([thread("a", "- [ ] deck\n- [x] room\n- budget")]),
       );
       expect(
-        await screen.findByRole("button", { name: "Open thread (1 to do)" }),
+        await screen.findByRole("button", { name: "Open notes page (1 to do)" }),
       ).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: "Start a thread" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Add a notes page" })).not.toBeInTheDocument();
     });
 
     it("searches thread text and shows the line that matched", async () => {
@@ -1049,7 +1071,7 @@ describe("MainWindow", () => {
       setup([note("a", { title: "Meeting with Sam", due: past, due_confidence: "exact" })], props);
       await user.click(await screen.findByRole("button", { name: "Add notes" }));
       expect(props.markPrompted).toHaveBeenCalledWith("a");
-      const page = screen.getByRole("dialog", { name: "Thread: Meeting with Sam" });
+      const page = screen.getByRole("dialog", { name: "Notes page: Meeting with Sam" });
       const lines = within(page).getAllByRole("textbox");
       expect(document.activeElement).toBe(lines[lines.length - 1]);
     });
@@ -1061,15 +1083,144 @@ describe("MainWindow", () => {
         withThreads([thread("a", "- [ ] send deck fri <!-- flow:r -->")]),
       );
       await user.click(
-        await screen.findByRole("button", { name: "From the thread of Meeting with Sam" }),
+        await screen.findByRole("button", { name: "From the notes page of Meeting with Sam" }),
       );
-      expect(screen.getByRole("dialog", { name: "Thread: Meeting with Sam" })).toBeInTheDocument();
+      expect(
+        screen.getByRole("dialog", { name: "Notes page: Meeting with Sam" }),
+      ).toBeInTheDocument();
     });
 
     it("has no thread controls without loadThreads", async () => {
       setup([note("a", { title: "First" })]);
       await screen.findByText("First");
-      expect(screen.queryByRole("button", { name: "Start a thread" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Add a notes page" })).not.toBeInTheDocument();
     });
+  });
+
+  describe("what flow says about itself", () => {
+    const failed = note("a", {
+      domain: null,
+      title: null,
+      raw_text: "asdf",
+      enrichment_status: "failed",
+    });
+
+    it("says no model is connected above Unsorted", async () => {
+      const user = userEvent.setup();
+      setup([failed], {
+        modelStatus: { state: "none", problem: "No Ollama", failures: {} },
+        renderSettings: () => <p>The form</p>,
+      });
+      await screen.findByText(/No model connected/);
+      await user.click(screen.getByRole("button", { name: "Set one up" }));
+      expect(screen.getByText("The form")).toBeInTheDocument();
+    });
+
+    it("says why a note couldn't be sorted, and tries again", async () => {
+      const user = userEvent.setup();
+      const retryNote = vi.fn();
+      setup([failed], {
+        modelStatus: { state: "down", problem: null, failures: { a: "fetch failed" } },
+        retryNote,
+      });
+      await user.click(await screen.findByRole("button", { name: "couldn't sort" }));
+      expect(screen.getByText(/couldn't be reached/)).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Try again" }));
+      expect(retryNote).toHaveBeenCalledWith("a");
+      expect(screen.getByRole("button", { name: "Trying…" })).toBeDisabled();
+    });
+
+    it("says reminders are off only when a note has one coming", async () => {
+      const user = userEvent.setup();
+      const turnOnReminders = vi.fn(async () => {});
+      const { replace } = setup([note("a")], { remindersOff: true, turnOnReminders });
+      await screen.findByText("Title a");
+      expect(screen.queryByText(/Reminders are off/)).not.toBeInTheDocument();
+      replace([note("a", { due: "2099-12-18T17:00:00.000Z", due_confidence: "exact" })]);
+      await user.click(await screen.findByRole("button", { name: "Turn on" }));
+      expect(turnOnReminders).toHaveBeenCalled();
+    });
+  });
+
+  it("says why when reminders can't be turned on", async () => {
+    const user = userEvent.setup();
+    const turnOnReminders = vi.fn(() => Promise.reject(new Error("macOS won't let flow")));
+    setup([note("a", { due: "2099-12-18T17:00:00.000Z", due_confidence: "exact" })], {
+      remindersOff: true,
+      turnOnReminders,
+    });
+    await user.click(await screen.findByRole("button", { name: "Turn on" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Couldn't turn on reminders: macOS won't let flow",
+    );
+  });
+
+  it("sets an early reminder from the details and shows it on the row", async () => {
+    const user = userEvent.setup();
+    const due = { due: "2099-12-18T17:00:00.000Z", due_confidence: "exact" } as const;
+    const { setDetails } = setup([note("a", due)]);
+    await user.click(await screen.findByText("Title a"));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Reminder" }), "30");
+    expect(setDetails).toHaveBeenCalledWith("a", { remind_before: 30 });
+    expect(await screen.findByText("30 min before", { selector: ".note-early" })).toHaveAttribute(
+      "title",
+      expect.stringMatching(/^Reminds you .*8:30/),
+    );
+  });
+
+  it("offers a date typed into a title, and shows what was typed first", async () => {
+    setToday("2026-12-10T18:00:00.000Z");
+    const user = userEvent.setup();
+    const readWhen = async (text: string) => readText(text, new Date(), "America/Los_Angeles");
+    const { setDetails } = setup([note("a", { title: "Send deck", raw_text: "send deck" })], {
+      readWhen,
+    });
+    await user.click(await screen.findByText("Send deck"));
+    await user.keyboard("{End} monday 3pm{Enter}");
+    await user.click(await screen.findByRole("button", { name: "Set date" }));
+    expect(setDetails).toHaveBeenLastCalledWith("a", {
+      due: { due: "2026-12-14T23:00:00.000Z", due_confidence: "exact" },
+      title: "Send deck",
+    });
+    expect(screen.queryByRole("button", { name: "Set date" })).not.toBeInTheDocument();
+  });
+
+  it("shows the text as typed when the title differs", async () => {
+    const user = userEvent.setup();
+    setup([note("a", { raw_text: "send deck fri" })]);
+    await user.click(await screen.findByText("Title a"));
+    expect(screen.getByText("You typed: send deck fri")).toBeInTheDocument();
+  });
+
+  it("keeps a ticked note in place, so the next click can't hit another note", async () => {
+    const user = userEvent.setup();
+    setup([
+      note("a", { due: "2099-12-18T17:00:00.000Z", due_confidence: "exact" }),
+      note("b", { due: "2099-12-19T17:00:00.000Z", due_confidence: "exact" }),
+    ]);
+    await user.click((await screen.findAllByRole("checkbox", { name: "Mark done" }))[0] as Element);
+    await screen.findByRole("checkbox", { name: "Reopen" });
+    expect(screen.getAllByRole("option").map((o) => o.id)).toEqual(["note-a", "note-b"]);
+  });
+
+  it("remembers a delete until its undo window ends", async () => {
+    const user = userEvent.setup();
+    const pendingDeletes = { add: vi.fn(), remove: vi.fn(), list: () => [] };
+    setup([note("a")], { confirmDelete: false, pendingDeletes });
+    await user.click(await screen.findByRole("button", { name: "Delete note" }));
+    expect(pendingDeletes.add).toHaveBeenCalledWith("a");
+    await user.click(await screen.findByRole("button", { name: "Undo" }));
+    expect(pendingDeletes.remove).toHaveBeenCalledWith("a");
+  });
+
+  it("keeps what is typed into the new-note field while a note is saving", async () => {
+    const user = userEvent.setup();
+    let saved: () => void = () => {};
+    const addNote = vi.fn(() => new Promise<void>((resolve) => (saved = resolve)));
+    setup([], { addNote });
+    const field = await screen.findByRole("textbox", { name: "New note" });
+    await user.type(field, "call mom{Enter} buy milk");
+    await act(async () => saved());
+    expect(field).toHaveValue("buy milk");
   });
 });

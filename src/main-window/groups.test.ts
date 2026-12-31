@@ -20,6 +20,12 @@ function note(overrides: Partial<Note> = {}): Note {
     urgency: null,
     recurrence: null,
     snoozed_until: null,
+    remind_before: null,
+    armed_at: null,
+    reminded_at: null,
+    recurrence_day: null,
+    repeat_of: null,
+    edited: 0,
     ...overrides,
   };
 }
@@ -39,14 +45,14 @@ describe("groupNotes", () => {
     ]);
   });
 
-  it("orders open notes by due date then newest, with done notes last", () => {
+  it("orders open notes by due date then newest, a note just ticked keeping its place", () => {
     const later = note({ due: "2026-12-20T17:00:00.000Z", due_confidence: "fuzzy" });
     const sooner = note({ due: "2026-12-15T17:00:00.000Z", due_confidence: "fuzzy" });
     const oldNoDue = note();
     const newNoDue = note();
-    const done = note({ status: "done", due: "2026-12-01T00:00:00.000Z", due_confidence: "exact" });
+    const done = note({ status: "done", due: "2026-12-18T00:00:00.000Z", due_confidence: "exact" });
     const [group] = groupNotes([done, oldNoDue, later, newNoDue, sooner]);
-    expect(group?.notes).toEqual([sooner, later, newNoDue, oldNoDue, done]);
+    expect(group?.notes).toEqual([sooner, done, later, newNoDue, oldNoDue]);
   });
 
   it("files a note under the domain the user picked, even before enrichment", () => {

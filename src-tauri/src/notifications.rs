@@ -7,12 +7,13 @@
 //! In a bundled macOS app, reminders go through Apple's UserNotifications
 //! (swift/Notifications.swift): flow asks for permission the first time it has
 //! a reminder to schedule, banners show even while flow is in front, and a
-//! click opens the main window on that note. Reminder banners carry snooze
-//! buttons; a press goes to the capture window (which owns the database) as
-//! `notes://snooze`. Elsewhere (and in `tauri dev`, which isn't a bundle)
+//! click opens the main window on that note. Reminder banners carry Done
+//! and snooze buttons; a press goes to the capture window (which owns the
+//! database) as `notes://done` or `notes://snooze`. A click or press can be what
+//! launches flow, so events wait in `Inbox` until their window listens. Elsewhere (and in `tauri dev`, which isn't a bundle)
 //! tauri-plugin-notification shows them, without buttons.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -31,8 +32,11 @@ pub const OPEN_NOTE_EVENT: &str = "notes://open";
 /// with `{ id, option }` (see `src/domain/events.ts`).
 pub const SNOOZE_EVENT: &str = "notes://snooze";
 
-/// Sent to the capture window after a notification fires, with its id, so the
-/// next daily digest gets scheduled (no polling).
+/// Sent to the capture window with a note id when Done on its banner is pressed.
+pub const DONE_EVENT: &str = "notes://done";
+
+/// Sent to the capture window after a notification went out, with its id, so it
+/// is marked as sent and the next daily digest gets scheduled (no polling).
 pub const FIRED_EVENT: &str = "notifications://fired";
 
 /// Longest single sleep. Re-checking the wall clock this often means a Mac
@@ -46,7 +50,7 @@ pub struct Reminder {
     at_ms: f64,
     title: String,
     body: String,
-    /// `reminder` (snooze buttons) or `digest` (none).
+    /// `reminder` (Done and snooze buttons) or `digest` (none).
     kind: String,
 }
 
@@ -62,6 +66,9 @@ type Entries = HashMap<String, Entry>;
 #[derive(Default)]
 struct Schedule {
     entries: Entries,
+    /// When each reminder shown this run was set for. The frontend may list one
+    /// again before it has noted that it went out; the same time isn't shown twice.
+    shown: HashMap<String, f64>,
     /// The one timer, running while a reminder is waiting.
     timer: Option<JoinHandle<()>>,
 }
@@ -72,14 +79,18 @@ pub struct Scheduler {
 }
 
 /// Makes `entries` match `next`. A reminder being shown right now stays until
-/// that is done, so the same one listed again isn't shown twice; a new version
-/// of it (snoozed, say) takes its place and waits for its own time.
-fn replace(entries: &mut Entries, next: Vec<Reminder>) {
+/// that is done, and one already `shown` is skipped, so the same one listed
+/// again isn't shown twice (its text may differ: "Due" becomes "Was due"); one
+/// with a new time (snoozed, say) takes its place and waits for that.
+fn replace(entries: &mut Entries, shown: &HashMap<String, f64>, next: Vec<Reminder>) {
     entries.retain(|_, entry| entry.firing);
     for reminder in next {
+        if shown.get(&reminder.id) == Some(&reminder.at_ms) {
+            continue;
+        }
         if entries
             .get(&reminder.id)
-            .is_none_or(|entry| entry.reminder != reminder)
+            .is_none_or(|entry| entry.reminder.at_ms != reminder.at_ms)
         {
             let id = reminder.id.clone();
             let entry = Entry {
@@ -113,7 +124,7 @@ fn take_due(entries: &mut Entries, now: f64) -> (Vec<Reminder>, Option<f64>) {
 fn finish(entries: &mut Entries, reminder: &Reminder) {
     if entries
         .get(&reminder.id)
-        .is_some_and(|entry| entry.firing && entry.reminder == *reminder)
+        .is_some_and(|entry| entry.firing && entry.reminder.at_ms == reminder.at_ms)
     {
         entries.remove(&reminder.id);
     }
@@ -153,27 +164,117 @@ fn start_timer<R: Runtime>(app: AppHandle<R>) -> JoinHandle<()> {
     })
 }
 
-/// Shows a reminder, reports it to the capture window and forgets it.
+/// Shows a reminder, reports it to the capture window and forgets it. One that
+/// couldn't be shown (notifications are off) isn't reported, so it is listed
+/// again, late, if they are turned on within a day. The digest always is: the
+/// next one gets scheduled either way.
 async fn fire<R: Runtime>(app: AppHandle<R>, reminder: Reminder) {
-    match deliver(
+    let result = deliver(
         &app,
         &reminder.id,
         &reminder.title,
         &reminder.body,
         &reminder.kind,
     )
-    .await
-    {
+    .await;
+    match &result {
         Ok(()) => eprintln!("flow: showed reminder {}", reminder.id),
         Err(err) => eprintln!("flow: failed to show reminder {}: {err}", reminder.id),
     }
-    if let Err(err) = app.emit_to(capture::WINDOW_LABEL, FIRED_EVENT, &reminder.id) {
-        eprintln!("flow: failed to report reminder {}: {err}", reminder.id);
-    }
-    let scheduler = app.state::<Scheduler>();
-    if let Ok(mut schedule) = scheduler.schedule.lock() {
+    if let Ok(mut schedule) = app.state::<Scheduler>().schedule.lock() {
+        if result.is_ok() {
+            schedule.shown.insert(reminder.id.clone(), reminder.at_ms);
+        }
         finish(&mut schedule.entries, &reminder);
     }
+    if result.is_ok() || reminder.kind == "digest" {
+        send(&app, capture::WINDOW_LABEL, FIRED_EVENT, reminder.id.into());
+    }
+}
+
+/// An event for a window that wasn't listening yet.
+#[derive(Clone, Debug, PartialEq)]
+struct Waiting {
+    window: String,
+    event: &'static str,
+    payload: serde_json::Value,
+}
+
+/// Holds events for windows whose page hasn't loaded yet.
+#[derive(Default)]
+pub struct Inbox(Mutex<InboxState>);
+
+#[derive(Default)]
+struct InboxState {
+    /// Labels of the windows that listen (see `notifications_ready`).
+    ready: HashSet<String>,
+    waiting: Vec<Waiting>,
+}
+
+impl InboxState {
+    /// `item` back if its window listens; otherwise keeps it for later.
+    fn pass(&mut self, item: Waiting) -> Option<Waiting> {
+        if self.ready.contains(&item.window) {
+            return Some(item);
+        }
+        self.waiting.push(item);
+        None
+    }
+
+    /// The window listens now: what was waiting for it, oldest first.
+    fn open(&mut self, window: &str) -> Vec<Waiting> {
+        self.ready.insert(window.to_string());
+        let (mine, rest) = std::mem::take(&mut self.waiting)
+            .into_iter()
+            .partition(|item| item.window == window);
+        self.waiting = rest;
+        mine
+    }
+}
+
+fn emit<R: Runtime>(app: &AppHandle<R>, item: Waiting) {
+    if let Err(err) = app.emit_to(item.window.as_str(), item.event, item.payload) {
+        eprintln!("flow: failed to send {}: {err}", item.event);
+    }
+}
+
+/// Sends `event` to `window`, now or as soon as its page listens.
+fn send<R: Runtime>(
+    app: &AppHandle<R>,
+    window: &str,
+    event: &'static str,
+    payload: serde_json::Value,
+) {
+    let item = Waiting {
+        window: window.to_string(),
+        event,
+        payload,
+    };
+    let passed = match app.state::<Inbox>().0.lock() {
+        Ok(mut inbox) => inbox.pass(item),
+        Err(_) => Some(item),
+    };
+    if let Some(item) = passed {
+        emit(app, item);
+    }
+}
+
+/// Called by a window's page once it listens: hands over what came in before.
+#[tauri::command]
+pub fn notifications_ready<R: Runtime>(
+    app: AppHandle<R>,
+    window: tauri::WebviewWindow<R>,
+    inbox: State<'_, Inbox>,
+) -> Result<(), String> {
+    let waiting = inbox
+        .0
+        .lock()
+        .map_err(|_| "notification inbox lock poisoned".to_string())?
+        .open(window.label());
+    for item in waiting {
+        emit(&app, item);
+    }
+    Ok(())
 }
 
 /// Shows a notification now: UserNotifications where it works, else the plugin.
@@ -205,11 +306,10 @@ fn ask_once() {
         return;
     }
     tauri::async_runtime::spawn(async {
-        let granted = native::request().await;
-        eprintln!(
-            "flow: notifications {}",
-            if granted { "allowed" } else { "not allowed" }
-        );
+        match ask().await {
+            Ok(status) => eprintln!("flow: notifications {}", status.permission),
+            Err(err) => eprintln!("flow: {err}"),
+        }
     });
 }
 
@@ -229,17 +329,26 @@ fn parse_status(text: &str) -> NotificationStatus {
     NotificationStatus { permission, style }
 }
 
+/// What came of asking for permission. An error with the choice still open means
+/// macOS never asked the user: it refused this copy of flow, and will again.
+fn asked(error: Option<String>, status: NotificationStatus) -> Result<NotificationStatus, String> {
+    match error {
+        Some(err) if status.permission == "not_determined" => Err(format!(
+            "macOS won't let this copy of flow show notifications ({}). Installing flow again may fix it.",
+            err.trim_end_matches('.')
+        )),
+        _ => Ok(status),
+    }
+}
+
+async fn ask() -> Result<NotificationStatus, String> {
+    let error = native::request().await;
+    asked(error, parse_status(&native::status().await))
+}
+
 /// Installs the click handler for reminders. Call once from setup.
 pub fn setup(app: &AppHandle) {
     native::setup(app);
-}
-
-/// What a snooze button sends to the capture window.
-#[derive(Clone, Debug, PartialEq, serde::Serialize)]
-struct SnoozeRequest {
-    id: String,
-    /// `10m`, `1h` or `tomorrow` (see `src/domain/snooze.ts`).
-    option: String,
 }
 
 /// The snooze option for a banner button's action id, if it is one.
@@ -250,18 +359,16 @@ fn snooze_option(action: &str) -> Option<&str> {
     }
 }
 
-/// Hands a snooze button press to the capture window, which saves it.
-fn snooze_note<R: Runtime>(app: &AppHandle<R>, id: &str, action: &str) {
-    let Some(option) = snooze_option(action) else {
+/// Hands a button press on a banner to the capture window, which saves it.
+fn note_action<R: Runtime>(app: &AppHandle<R>, id: &str, action: &str) {
+    if action == "done" {
+        send(app, capture::WINDOW_LABEL, DONE_EVENT, id.into());
+    } else if let Some(option) = snooze_option(action) {
+        // `option`: see `src/domain/snooze.ts`.
+        let request = serde_json::json!({ "id": id, "option": option });
+        send(app, capture::WINDOW_LABEL, SNOOZE_EVENT, request);
+    } else {
         eprintln!("flow: unknown notification action {action}");
-        return;
-    };
-    let request = SnoozeRequest {
-        id: id.to_string(),
-        option: option.to_string(),
-    };
-    if let Err(err) = app.emit_to(capture::WINDOW_LABEL, SNOOZE_EVENT, request) {
-        eprintln!("flow: failed to snooze {id}: {err}");
     }
 }
 
@@ -270,9 +377,7 @@ fn open_note<R: Runtime>(app: &AppHandle<R>, id: &str) {
     if let Err(err) = main_window::show(app) {
         eprintln!("flow: failed to show main window: {err}");
     }
-    if let Err(err) = app.emit_to(main_window::WINDOW_LABEL, OPEN_NOTE_EVENT, id) {
-        eprintln!("flow: failed to open note {id}: {err}");
-    }
+    send(app, main_window::WINDOW_LABEL, OPEN_NOTE_EVENT, id.into());
 }
 
 #[tauri::command]
@@ -280,12 +385,12 @@ pub async fn notification_status() -> NotificationStatus {
     parse_status(&native::status().await)
 }
 
-/// Asks for permission (macOS prompts only the first time), then reports the status.
+/// Asks for permission (macOS prompts only the first time), then reports the
+/// status, or why macOS wouldn't ask.
 #[tauri::command]
-pub async fn request_notifications() -> NotificationStatus {
+pub async fn request_notifications() -> Result<NotificationStatus, String> {
     ASKED.store(true, Ordering::SeqCst);
-    native::request().await;
-    parse_status(&native::status().await)
+    ask().await
 }
 
 /// Opens System Settings › Notifications at flow, where the user allows
@@ -293,19 +398,6 @@ pub async fn request_notifications() -> NotificationStatus {
 #[tauri::command]
 pub fn open_notification_settings<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
     native::open_settings(&app.config().identifier)
-}
-
-/// Shows a sample reminder now, from the settings view.
-#[tauri::command]
-pub async fn send_test_notification<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
-    deliver(
-        &app,
-        "flow-test",
-        "flow",
-        "Reminders will look like this.",
-        "reminder",
-    )
-    .await
 }
 
 /// Replaces the whole schedule and restarts the timer for it.
@@ -322,7 +414,8 @@ pub fn set_notification_schedule<R: Runtime>(
     if !reminders.is_empty() {
         ask_once();
     }
-    replace(&mut schedule.entries, reminders);
+    let Schedule { entries, shown, .. } = &mut *schedule;
+    replace(entries, shown, reminders);
     if let Some(timer) = schedule.timer.take() {
         timer.abort();
     }
@@ -339,7 +432,6 @@ mod native {
     use std::sync::mpsc::{SyncSender, sync_channel};
     use tauri::AppHandle;
 
-    type BoolCallback = extern "C" fn(*mut c_void, bool);
     type TextCallback = extern "C" fn(*mut c_void, *const c_char);
     type OpenedCallback = extern "C" fn(*const c_char);
     type ActionCallback = extern "C" fn(*const c_char, *const c_char);
@@ -347,7 +439,7 @@ mod native {
     unsafe extern "C" {
         fn flow_notify_supported() -> bool;
         fn flow_notify_setup(opened: OpenedCallback, action: ActionCallback);
-        fn flow_notify_request(context: *mut c_void, callback: BoolCallback);
+        fn flow_notify_request(context: *mut c_void, callback: TextCallback);
         fn flow_notify_status(context: *mut c_void, callback: TextCallback);
         fn flow_notify_show(
             id: *const c_char,
@@ -390,7 +482,7 @@ mod native {
             )
         };
         if let Some(app) = APP.get() {
-            super::snooze_note(app, &id, &action);
+            super::note_action(app, &id, &action);
         }
     }
 
@@ -399,12 +491,6 @@ mod native {
             // SAFETY: both callbacks live for the whole program.
             unsafe { flow_notify_setup(on_opened, on_action) };
         }
-    }
-
-    extern "C" fn on_bool(context: *mut c_void, value: bool) {
-        // SAFETY: `context` is the Box made in `request`; Swift calls this exactly once.
-        let sender = unsafe { Box::from_raw(context.cast::<SyncSender<bool>>()) };
-        let _ = sender.send(value);
     }
 
     extern "C" fn on_text(context: *mut c_void, text: *const c_char) {
@@ -419,16 +505,6 @@ mod native {
         let _ = sender.send(text);
     }
 
-    pub async fn request() -> bool {
-        let (sender, receiver) = sync_channel::<bool>(1);
-        let context = Box::into_raw(Box::new(sender)).cast::<c_void>();
-        // SAFETY: Swift hands `context` back to `on_bool` exactly once.
-        unsafe { flow_notify_request(context, on_bool) };
-        tauri::async_runtime::spawn_blocking(move || receiver.recv().unwrap_or(false))
-            .await
-            .unwrap_or(false)
-    }
-
     /// Runs a Swift call that answers once through a `TextCallback`.
     async fn text_call(call: impl FnOnce(*mut c_void)) -> Option<String> {
         let (sender, receiver) = sync_channel::<Option<String>>(1);
@@ -437,6 +513,12 @@ mod native {
             .await
             .ok()
             .flatten()
+    }
+
+    /// Asks for permission; macOS's error if it had one.
+    pub async fn request() -> Option<String> {
+        // SAFETY: Swift hands the context back to `on_text` exactly once.
+        text_call(|context| unsafe { flow_notify_request(context, on_text) }).await
     }
 
     pub async fn status() -> String {
@@ -495,8 +577,8 @@ mod native {
 
     pub fn setup(_app: &AppHandle) {}
 
-    pub async fn request() -> bool {
-        false
+    pub async fn request() -> Option<String> {
+        None
     }
 
     pub async fn status() -> String {
@@ -530,6 +612,21 @@ mod tests {
     }
 
     #[test]
+    fn says_when_macos_refuses_to_ask() {
+        let error = || Some("Notifications are not allowed for this application.".to_string());
+        // Still undecided after asking: the button would do nothing, so say why.
+        assert!(
+            asked(error(), parse_status("not_determined none"))
+                .is_err_and(|err| err.contains("not allowed for this application)."))
+        );
+        // The user said no: that is a status, with its own way to fix it.
+        let denied = parse_status("denied none");
+        assert_eq!(asked(error(), denied.clone()), Ok(denied));
+        let granted = parse_status("granted banner");
+        assert_eq!(asked(None, granted.clone()), Ok(granted));
+    }
+
+    #[test]
     fn a_test_binary_is_not_a_bundle() {
         assert!(!native::supported());
     }
@@ -554,7 +651,7 @@ mod tests {
 
     fn schedule(reminders: &[Reminder]) -> Entries {
         let mut entries = Entries::new();
-        replace(&mut entries, reminders.to_vec());
+        replace(&mut entries, &HashMap::new(), reminders.to_vec());
         entries
     }
 
@@ -574,10 +671,10 @@ mod tests {
             reminder("move", 5.0),
             reminder("new", 4.0),
         ];
-        replace(&mut entries, next.to_vec());
+        replace(&mut entries, &HashMap::new(), next.to_vec());
         assert_eq!(entries, schedule(&next));
 
-        replace(&mut entries, Vec::new());
+        replace(&mut entries, &HashMap::new(), Vec::new());
         assert!(entries.is_empty());
     }
 
@@ -610,11 +707,24 @@ mod tests {
         take_due(&mut entries, 10.0);
 
         // A schedule computed just before it fired still lists it.
-        replace(&mut entries, vec![shown.clone()]);
+        // Late by now, so its text changed.
+        let late = Reminder {
+            body: "Was due 3:30 PM".into(),
+            ..shown.clone()
+        };
+        replace(&mut entries, &HashMap::new(), vec![late.clone()]);
         assert!(take_due(&mut entries, 11.0).0.is_empty());
 
         finish(&mut entries, &shown);
         assert!(entries.is_empty());
+
+        // Listed again after it was shown, until the database knows.
+        let sent = HashMap::from([(shown.id.clone(), shown.at_ms)]);
+        replace(&mut entries, &sent, vec![late]);
+        assert!(entries.is_empty());
+        // A new time for the same note does go out.
+        replace(&mut entries, &sent, vec![reminder("a", 60.0)]);
+        assert_eq!(ids(&take_due(&mut entries, 60.0).0), ["a"]);
     }
 
     #[test]
@@ -623,7 +733,7 @@ mod tests {
         let mut entries = schedule(std::slice::from_ref(&shown));
         take_due(&mut entries, 10.0);
 
-        replace(&mut entries, vec![reminder("a", 60.0)]);
+        replace(&mut entries, &HashMap::new(), vec![reminder("a", 60.0)]);
         finish(&mut entries, &shown);
         assert_eq!(take_due(&mut entries, 11.0), (Vec::new(), Some(60.0)));
         assert_eq!(ids(&take_due(&mut entries, 60.0).0), ["a"]);
@@ -634,5 +744,21 @@ mod tests {
         assert_eq!(sleep_for(1_500.0, 1_000.0), Duration::from_millis(500));
         assert_eq!(sleep_for(500.0, 1_000.0), Duration::ZERO);
         assert_eq!(sleep_for(1e12, 0.0), MAX_SLEEP);
+    }
+
+    #[test]
+    fn events_wait_until_their_window_listens() {
+        let item = |window: &str, id: &str| Waiting {
+            window: window.into(),
+            event: OPEN_NOTE_EVENT,
+            payload: id.into(),
+        };
+        let mut inbox = InboxState::default();
+        assert_eq!(inbox.pass(item("main", "a")), None);
+        assert_eq!(inbox.pass(item("capture", "b")), None);
+        assert_eq!(inbox.open("main"), [item("main", "a")]);
+        assert_eq!(inbox.pass(item("main", "c")), Some(item("main", "c")));
+        assert_eq!(inbox.open("main"), []);
+        assert_eq!(inbox.open("capture"), [item("capture", "b")]);
     }
 }

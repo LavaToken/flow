@@ -1,6 +1,8 @@
 import {
   ARCHIVE_DAYS,
+  BLANK_NOTE,
   DOMAINS,
+  EDITED,
   RECURRENCES,
   URGENCIES,
   type Domain,
@@ -9,7 +11,7 @@ import {
   type Recurrence,
   type Urgency,
 } from "../domain/note";
-import type { ParsedNote } from "../domain/parser";
+import type { ParsedNote, When } from "../domain/parser";
 import type { SqlDriver } from "./driver";
 
 export class EmptyNoteError extends Error {
@@ -45,6 +47,10 @@ export interface NoteDetails {
   urgency?: Urgency | null;
   /** null makes it a one-off note. */
   recurrence?: Recurrence | null;
+  /** Minutes before the due time to remind (negative: after); null reminds at the due time. */
+  remind_before?: number | null;
+  /** The day a monthly or yearly note belongs on. A new due date resets it unless this is given (undo). */
+  recurrence_day?: number | null;
   /** ISO 8601 instant, or null to wake it. A new due date wakes it unless this is given. */
   snoozed_until?: string | null;
 }
@@ -56,6 +62,8 @@ export interface NextOccurrence {
   /** ISO 8601 instant. */
   due: string;
   due_confidence: "exact" | "fuzzy";
+  /** Day of the month the series belongs on (monthly and yearly). */
+  recurrence_day?: number | null;
 }
 
 export interface NotesRepository {
@@ -67,11 +75,19 @@ export interface NotesRepository {
   /** Notes still waiting for enrichment (`pending` or `failed`), oldest first. */
   listUnenriched(): Promise<Note[]>;
   /**
-   * Writes the parsed fields and sets enrichment_status = 'done'. Never touches
-   * raw_text, and keeps a title the user already set. Does nothing if the note
-   * is gone or already done.
+   * Writes what the text itself says about time (no LLM), leaving fields the user
+   * settled alone. Runs right after a note is saved, so its reminder never waits
+   * for a model. Does nothing once the note is enriched.
    */
-  completeEnrichment(id: string, parsed: ParsedNote): Promise<void>;
+  setWhen(id: string, when: When): Promise<void>;
+  /**
+   * Writes the parsed fields and sets enrichment_status = 'done'. Never touches
+   * raw_text, and keeps every field the user already set or cleared, and a due time
+   * that has already passed. Does nothing if the note is gone or already done.
+   */
+  completeEnrichment(id: string, parsed: ParsedNote, now?: Date): Promise<void>;
+  /** Records that a reminder for this note went out at `at`. */
+  markReminded(id: string, at?: Date): Promise<void>;
   /** Sets enrichment_status = 'failed' unless the note is already done. Never touches raw_text. */
   failEnrichment(id: string): Promise<void>;
   /**
@@ -86,17 +102,19 @@ export interface NotesRepository {
    * note isn't open or doesn't repeat.
    */
   completeRecurring(id: string, next: NextOccurrence, now?: Date): Promise<Note | null>;
+  /** The open copy made when the repeating note `id` was ticked, or null. */
+  openCopyOf(id: string): Promise<Note | null>;
   /**
    * Takes back `completeRecurring`: deletes the copy `nextId` if it is still open
-   * and reopens `id` with the rule again. Nothing the user typed is lost: the
+   * and reopens `id` with the rule again, and an urgency or domain set on the copy. Nothing the user typed is lost: the
    * copy's raw text is the original's.
    */
-  undoRecurring(id: string, nextId: string): Promise<void>;
+  undoRecurring(id: string, nextId: string, now?: Date): Promise<void>;
   /**
    * Adds notes from an export or backup, keeping every field. A note whose id is
    * already here is skipped, never overwritten. Returns how many were added.
    */
-  importNotes(notes: readonly Note[]): Promise<number>;
+  importNotes(notes: readonly Note[], now?: Date): Promise<number>;
   /** Permanently deletes a note, open or archived, and its thread. Only for a delete the user asked for. */
   deleteNote(id: string): Promise<void>;
   /**
@@ -115,7 +133,7 @@ export interface NotesRepository {
    * urgency). A new due date wakes a snoozed note. Throws EmptyNoteError for a blank
    * title and RangeError for an unknown domain, urgency or rule, or an invalid instant.
    */
-  setDetails(id: string, details: NoteDetails): Promise<void>;
+  setDetails(id: string, details: NoteDetails, now?: Date): Promise<void>;
 }
 
 /**
@@ -136,6 +154,36 @@ async function dropOrphanThreads(db: SqlDriver): Promise<void> {
   await db.execute("DELETE FROM threads WHERE note_id NOT IN (SELECT id FROM notes)");
 }
 
+/** Every column, in the order `insertNote` writes them. */
+const COLUMNS = [
+  "id",
+  "raw_text",
+  "title",
+  "domain",
+  "due",
+  "due_confidence",
+  "status",
+  "enrichment_status",
+  "created_at",
+  "done_at",
+  "urgency",
+  "recurrence",
+  "snoozed_until",
+  "remind_before",
+  "armed_at",
+  "reminded_at",
+  "recurrence_day",
+  "repeat_of",
+  "edited",
+] as const satisfies readonly (keyof Note)[];
+
+async function insertNote(db: SqlDriver, note: Note): Promise<void> {
+  await db.execute(
+    `INSERT INTO notes (${COLUMNS.join(", ")}) VALUES (${COLUMNS.map(() => "?").join(", ")})`,
+    COLUMNS.map((c) => note[c]),
+  );
+}
+
 export function createNotesRepository(db: SqlDriver): NotesRepository {
   return {
     async create(rawText, options = {}) {
@@ -143,37 +191,12 @@ export function createNotesRepository(db: SqlDriver): NotesRepository {
       if (text.length === 0) throw new EmptyNoteError();
 
       const note: Note = {
+        ...BLANK_NOTE,
         id: options.id ?? crypto.randomUUID(),
         raw_text: text,
-        title: null,
-        domain: null,
-        due: null,
-        due_confidence: "none",
-        status: "open",
-        enrichment_status: "pending",
         created_at: (options.now ?? new Date()).toISOString(),
-        done_at: null,
-        urgency: null,
-        recurrence: null,
-        snoozed_until: null,
       };
-
-      await db.execute(
-        `INSERT INTO notes
-           (id, raw_text, title, domain, due, due_confidence, status, enrichment_status, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          note.id,
-          note.raw_text,
-          note.title,
-          note.domain,
-          note.due,
-          note.due_confidence,
-          note.status,
-          note.enrichment_status,
-          note.created_at,
-        ],
-      );
+      await insertNote(db, note);
       return note;
     },
 
@@ -194,18 +217,49 @@ export function createNotesRepository(db: SqlDriver): NotesRepository {
       );
     },
 
-    async completeEnrichment(id, parsed) {
+    async setWhen(id, when) {
+      await db.execute(
+        `UPDATE notes
+         SET due = CASE WHEN edited & ${EDITED.due} THEN due ELSE ? END,
+             due_confidence = CASE WHEN edited & ${EDITED.due} THEN due_confidence ELSE ? END,
+             recurrence = CASE WHEN edited & ${EDITED.recurrence} THEN recurrence ELSE ? END,
+             remind_before = CASE WHEN edited & ${EDITED.remind} THEN remind_before ELSE ? END
+         WHERE id = ? AND enrichment_status != 'done'`,
+        [when.due, when.due_confidence, when.recurrence, when.remind_before, id],
+      );
+    },
+
+    async completeEnrichment(id, parsed, now = new Date()) {
+      // A date read when the note was saved may move (the model knows "gym at 6" is
+      // am), but not once it has passed and its reminder went out.
+      const keepDue = `(edited & ${EDITED.due} OR (due IS NOT NULL AND due <= ?))`;
+      const at = now.toISOString();
       await db.execute(
         `UPDATE notes
          SET title = COALESCE(title, ?),
              domain = COALESCE(domain, ?),
-             recurrence = COALESCE(recurrence, ?),
-             due_confidence = CASE WHEN due IS NULL THEN ? ELSE due_confidence END,
-             due = COALESCE(due, ?),
+             recurrence = CASE WHEN edited & ${EDITED.recurrence} THEN recurrence ELSE ? END,
+             remind_before = CASE WHEN edited & ${EDITED.remind} THEN remind_before ELSE ? END,
+             due_confidence = CASE WHEN ${keepDue} THEN due_confidence ELSE ? END,
+             due = CASE WHEN ${keepDue} THEN due ELSE ? END,
              enrichment_status = 'done'
          WHERE id = ? AND enrichment_status != 'done'`,
-        [parsed.title, parsed.domain, parsed.recurrence, parsed.due_confidence, parsed.due, id],
+        [
+          parsed.title,
+          parsed.domain,
+          parsed.recurrence,
+          parsed.remind_before,
+          at,
+          parsed.due_confidence,
+          at,
+          parsed.due,
+          id,
+        ],
       );
+    },
+
+    async markReminded(id, at = new Date()) {
+      await db.execute("UPDATE notes SET reminded_at = ? WHERE id = ?", [at.toISOString(), id]);
     },
 
     async setTitle(id, title) {
@@ -214,9 +268,10 @@ export function createNotesRepository(db: SqlDriver): NotesRepository {
       await db.execute("UPDATE notes SET title = ? WHERE id = ?", [text, id]);
     },
 
-    async setDetails(id, details) {
+    async setDetails(id, details, now = new Date()) {
       const sets: string[] = [];
       const params: (string | number | null)[] = [];
+      let edited = 0;
       if (details.title !== undefined) {
         const text = details.title === null ? null : details.title.trim();
         if (text === "") throw new EmptyNoteError();
@@ -240,6 +295,26 @@ export function createNotesRepository(db: SqlDriver): NotesRepository {
           due === null ? null : new Date(due.due).toISOString(),
           due?.due_confidence ?? "none",
         );
+        edited |= EDITED.due;
+        // Without a due date there is nothing to remind ahead of.
+        if (due === null && details.remind_before === undefined) {
+          sets.push("remind_before = NULL");
+          edited |= EDITED.remind;
+        }
+        if (details.recurrence_day === undefined) sets.push("recurrence_day = NULL");
+      }
+      if (details.recurrence_day !== undefined) {
+        sets.push("recurrence_day = ?");
+        params.push(details.recurrence_day);
+      }
+      if (details.remind_before !== undefined) {
+        const minutes = details.remind_before;
+        if (minutes !== null && !Number.isInteger(minutes)) {
+          throw new RangeError(`Invalid reminder time: ${String(minutes)}`);
+        }
+        sets.push("remind_before = ?");
+        params.push(minutes);
+        edited |= EDITED.remind;
       }
       if (details.urgency !== undefined) {
         if (details.urgency !== null && !URGENCIES.includes(details.urgency)) {
@@ -254,6 +329,7 @@ export function createNotesRepository(db: SqlDriver): NotesRepository {
         }
         sets.push("recurrence = ?");
         params.push(details.recurrence);
+        edited |= EDITED.recurrence;
       }
       if (details.snoozed_until !== undefined) {
         const until = details.snoozed_until;
@@ -262,9 +338,14 @@ export function createNotesRepository(db: SqlDriver): NotesRepository {
         }
         sets.push("snoozed_until = ?");
         params.push(until === null ? null : new Date(until).toISOString());
-      } else if (details.due !== undefined) {
+      } else if (details.due !== undefined || details.remind_before !== undefined) {
         sets.push("snoozed_until = NULL");
       }
+      if (details.due !== undefined || details.remind_before !== undefined) {
+        sets.push("armed_at = ?");
+        params.push(now.toISOString());
+      }
+      if (edited !== 0) sets.push(`edited = edited | ${edited}`);
       if (sets.length === 0) return;
       await db.execute(`UPDATE notes SET ${sets.join(", ")} WHERE id = ?`, [...params, id]);
     },
@@ -274,9 +355,10 @@ export function createNotesRepository(db: SqlDriver): NotesRepository {
         `UPDATE notes
          SET done_at = CASE WHEN ? = 'done' THEN COALESCE(CASE WHEN status = 'done' THEN done_at END, ?) END,
              snoozed_until = CASE WHEN status = ? THEN snoozed_until END,
+             reminded_at = CASE WHEN status = 'done' AND ? = 'open' THEN ? ELSE reminded_at END,
              status = ?
          WHERE id = ?`,
-        [status, now.toISOString(), status, status, id],
+        [status, now.toISOString(), status, status, now.toISOString(), status, id],
       );
     },
 
@@ -291,18 +373,22 @@ export function createNotesRepository(db: SqlDriver): NotesRepository {
         throw new RangeError(`Invalid due date: ${next.due}`);
       }
       const due = new Date(next.due).toISOString();
-      // The copy first: if the second statement fails, nothing is lost.
+      // The copy first: if the second statement fails, nothing is lost. Its date is
+      // settled: reading the text again would give the first one, not the next.
+      const settled = EDITED.due | EDITED.recurrence | EDITED.remind;
       await db.execute(
         `INSERT INTO notes
            (id, raw_text, title, domain, due, due_confidence, status, enrichment_status,
-            created_at, urgency, recurrence)
-         SELECT ?, raw_text, title, domain, ?, ?, 'open', enrichment_status, ?, urgency, recurrence
+            created_at, urgency, recurrence, remind_before, recurrence_day, repeat_of, edited)
+         SELECT ?, raw_text, title, domain, ?, ?, 'open', enrichment_status, ?, urgency,
+                recurrence, remind_before, ?, id, ${settled}
          FROM notes WHERE id = ?`,
-        [nextId, due, next.due_confidence, now.toISOString(), id],
+        [nextId, due, next.due_confidence, now.toISOString(), next.recurrence_day ?? null, id],
       );
       await db.execute(
         `UPDATE notes
-         SET status = 'done', done_at = ?, recurrence = NULL, snoozed_until = NULL
+         SET status = 'done', done_at = ?, recurrence = NULL, snoozed_until = NULL,
+             edited = edited | ${settled}
          WHERE id = ?`,
         [now.toISOString(), id],
       );
@@ -310,19 +396,30 @@ export function createNotesRepository(db: SqlDriver): NotesRepository {
       return rows[0] ?? null;
     },
 
-    async undoRecurring(id, nextId) {
+    async openCopyOf(id) {
+      const rows = await db.select<Note>(
+        "SELECT * FROM notes WHERE repeat_of = ? AND status = 'open' ORDER BY created_at DESC",
+        [id],
+      );
+      return rows[0] ?? null;
+    },
+
+    async undoRecurring(id, nextId, now = new Date()) {
       await db.execute(
         `UPDATE notes
-         SET status = 'open', done_at = NULL,
-             recurrence = COALESCE((SELECT recurrence FROM notes WHERE id = ?), recurrence)
+         SET status = 'open', done_at = NULL, reminded_at = ?,
+             recurrence = COALESCE((SELECT recurrence FROM notes WHERE id = ?), recurrence),
+             urgency = CASE WHEN EXISTS (SELECT 1 FROM notes WHERE id = ?)
+                       THEN (SELECT urgency FROM notes WHERE id = ?) ELSE urgency END,
+             domain = COALESCE((SELECT domain FROM notes WHERE id = ?), domain)
          WHERE id = ?`,
-        [nextId, id],
+        [now.toISOString(), nextId, nextId, nextId, nextId, id],
       );
       await db.execute("DELETE FROM notes WHERE id = ? AND status = 'open'", [nextId]);
       await dropOrphanThreads(db);
     },
 
-    async importNotes(incoming) {
+    async importNotes(incoming, now = new Date()) {
       let added = 0;
       for (const n of incoming) {
         const before = await db.select<{ n: number }>(
@@ -330,27 +427,10 @@ export function createNotesRepository(db: SqlDriver): NotesRepository {
           [n.id],
         );
         if ((before[0]?.n ?? 0) > 0) continue;
-        await db.execute(
-          `INSERT INTO notes
-             (id, raw_text, title, domain, due, due_confidence, status, enrichment_status,
-              created_at, done_at, urgency, recurrence, snoozed_until)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [
-            n.id,
-            n.raw_text,
-            n.title,
-            n.domain,
-            n.due,
-            n.due_confidence,
-            n.status,
-            n.enrichment_status,
-            n.created_at,
-            n.done_at,
-            n.urgency,
-            n.recurrence,
-            n.snoozed_until,
-          ],
-        );
+        // A date that passed before the import is history, not a missed reminder.
+        const past = [n.due, n.snoozed_until].some((at) => at !== null && Date.parse(at) <= +now);
+        const reminded_at = n.reminded_at ?? (past ? now.toISOString() : null);
+        await insertNote(db, { ...n, reminded_at });
         added += 1;
       }
       return added;

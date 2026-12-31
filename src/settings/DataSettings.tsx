@@ -92,7 +92,7 @@ export function DataSettings({
             </button>
           </span>
         </div>
-        <div className="settings-field settings-row">
+        <div className="settings-field settings-toggle">
           <span>
             Backups
             <small>
@@ -114,7 +114,7 @@ export function DataSettings({
             </button>
           </span>
         </div>
-        <div className="settings-field settings-row">
+        <div className="settings-field settings-toggle">
           <span>
             Import
             <small>From a JSON export or backup. Adds notes, never changes yours.</small>

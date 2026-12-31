@@ -17,6 +17,8 @@
         "title": "flow",
         "width": 800,
         "height": 600,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
         "center": true,
         "visible": false
       },
@@ -78,7 +80,10 @@
       "icons/icon.icns",
       "icons/flow.icon",
       "icons/icon.ico"
-    ]
+    ],
+    "macOS": {
+      "signingIdentity": "-"
+    }
   },
   "plugins": {
     "sql": {

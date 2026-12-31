@@ -1,3 +1,7 @@
+import { stripRecurrenceFromTitle } from "../domain/recurrence";
+import type { When } from "../domain/parser";
+import { readWhen, type WhenReading } from "./dates";
+
 /**
  * Words that only link a date to the rest of a sentence ("call Chris *at* 3",
  * "due fri"). Dropped with the date they introduce.
@@ -19,14 +23,33 @@ const bare = (word: string) =>
   word.toLowerCase().replace(/^[^\p{L}\p{N}@:]+|[^\p{L}\p{N}:]+$/gu, "");
 const isNumber = (word: string) => /^\d+$/.test(word);
 
+/** The positions in `words` covered by one of the `keep` phrases. */
+function keptWords(words: readonly string[], keep: readonly string[]): Set<number> {
+  const safe = new Set<number>();
+  const plain = words.map(bare);
+  for (const phrase of keep) {
+    const wanted = phrase.split(/\s+/).map(bare).filter(Boolean);
+    if (wanted.length === 0) continue;
+    for (let i = 0; i + wanted.length <= plain.length; i++) {
+      if (wanted.every((w, k) => plain[i + k] === w)) wanted.forEach((_, k) => safe.add(i + k));
+    }
+  }
+  return safe;
+}
+
 /**
  * Takes the date the note was parsed with (`dateText`, as chrono matched it in
  * the raw note) back out of an LLM title, along with words like "at" or "by"
  * that lead into it. Models told to keep the whole task tend to keep its date
  * too; the due date is shown on its own, so the title shouldn't repeat it.
- * Returns the title unchanged if nothing would be left.
+ * `keep` holds phrases that only look like dates ("Friday Night Lights"): their
+ * words stay. Returns the title unchanged if nothing would be left.
  */
-export function stripDateFromTitle(title: string, dateText: string | null | undefined): string {
+export function stripDateFromTitle(
+  title: string,
+  dateText: string | null | undefined,
+  keep: readonly string[] = [],
+): string {
   if (!dateText) return title;
   const dateWords = new Set(
     dateText
@@ -37,7 +60,8 @@ export function stripDateFromTitle(title: string, dateText: string | null | unde
   if (dateWords.size === 0) return title;
 
   const words = title.split(/\s+/).filter(Boolean);
-  const isDate = words.map((w) => dateWords.has(bare(w)));
+  const safe = keptWords(words, keep);
+  const isDate = words.map((w, k) => !safe.has(k) && dateWords.has(bare(w)));
   const drop = words.map(() => false);
 
   // Each run of date words and connectors goes, if it holds a date word. A run
@@ -65,4 +89,29 @@ export function stripDateFromTitle(title: string, dateText: string | null | unde
     .join(" ")
     .replace(/[\s,;:–—-]+$/u, "");
   return kept.length > 0 ? kept : title;
+}
+
+/**
+ * A title made from the note alone, for when no model writes one: the date, the
+ * repeat rule and the "remind me…" phrase taken out, first letter capitalized.
+ */
+export function plainTitle(
+  reading: Pick<WhenReading, "task_text" | "matched_text" | "keep">,
+): string {
+  const title = stripDateFromTitle(
+    stripRecurrenceFromTitle(reading.task_text.trim().replace(/\s+/g, " ")),
+    reading.matched_text,
+    reading.keep,
+  );
+  const task = title
+    .replace(/^(?:please\s+)?remind me\s+(?:to|about)\s+(?=\S)/i, "")
+    .replace(/^to\s+(?=\S)/i, "")
+    .replace(/(\S)\s+(?:to|in|from|at|on|by|the)$/i, "$1");
+  return task.charAt(0).toUpperCase() + task.slice(1);
+}
+
+/** `readWhen` with a title made from the text alone (see `ReadText` in src/notes/service.ts). */
+export function readText(text: string, now: Date, tz: string): When & { title: string } {
+  const reading = readWhen(text, now, tz);
+  return { ...reading, title: plainTitle(reading) };
 }

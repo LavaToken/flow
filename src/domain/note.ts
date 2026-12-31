@@ -46,7 +46,42 @@ export interface Note {
   recurrence: Recurrence | null;
   /** ISO 8601 (UTC): the reminder comes back then. Null when not snoozed. */
   snoozed_until: string | null;
+  /** Minutes before `due` that the reminder comes (negative: after it). Null: at the due time. */
+  remind_before: number | null;
+  /** ISO 8601 (UTC): when due or remind_before was last set by hand. Null: `created_at`. */
+  armed_at: string | null;
+  /** ISO 8601 (UTC): when a reminder for this note last went out. */
+  reminded_at: string | null;
+  /** Day of the month a monthly or yearly note belongs on. Null: the day of `due`. */
+  recurrence_day: number | null;
+  /** The repeating note this one was copied from when that one was ticked. */
+  repeat_of: string | null;
+  /** The fields the user settled, as a sum of `EDITED` bits. Enrichment leaves those alone. */
+  edited: number;
 }
+
+/** Bits of `Note.edited`. */
+export const EDITED = { due: 1, recurrence: 2, remind: 4 } as const;
+
+/** The fields every new note starts with; the rest come from what was typed. */
+export const BLANK_NOTE = {
+  title: null,
+  domain: null,
+  due: null,
+  due_confidence: "none",
+  status: "open",
+  enrichment_status: "pending",
+  done_at: null,
+  urgency: null,
+  recurrence: null,
+  snoozed_until: null,
+  remind_before: null,
+  armed_at: null,
+  reminded_at: null,
+  recurrence_day: null,
+  repeat_of: null,
+  edited: 0,
+} as const satisfies Omit<Note, "id" | "raw_text" | "created_at">;
 
 /** Archived (done) notes are deleted this many days after they were marked done. */
 export const ARCHIVE_DAYS = 30;

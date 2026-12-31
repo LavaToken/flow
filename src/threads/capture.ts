@@ -16,10 +16,18 @@ export interface ThreadCapture {
 
 /** "for <target>: <text>" (also "re <target>: …"), or null. */
 export function parseThreadCapture(input: string): ThreadCapture | null {
-  const match = /^\s*(?:for|re)\s+(?:the\s+|my\s+)?([^:]{2,60}?)\s*:\s*(.+)$/is.exec(input);
-  if (!match) return null;
-  const target = (match[1] ?? "").trim();
-  const text = (match[2] ?? "").trim();
+  const lead = /^\s*(?:for|re)\s+(?:the\s+|my\s+)?/i.exec(input);
+  if (!lead) return null;
+  const rest = input.slice(lead[0].length);
+  // The first colon that ends a name: not the one in "6:30" or "https://".
+  const colon = [...rest.matchAll(/:/g)].find(({ index }) => {
+    const time = /\d$/.test(rest.slice(0, index)) && /^\d/.test(rest.slice(index + 1));
+    return !time && !rest.startsWith("//", index + 1);
+  });
+  if (!colon || colon.index > 60) return null;
+  const target = rest.slice(0, colon.index).trim();
+  const text = rest.slice(colon.index + 1).trim();
+  if (target.length < 2) return null;
   if (target === "" || text === "") return null;
   return { target, text };
 }

@@ -8,6 +8,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, Window, WindowEvent};
 pub const WINDOW_LABEL: &str = "capture";
 
 /// Default global shortcut. The user can pick another in settings (see hotkey.rs).
+/// Matches `DEFAULT_HOTKEY` in src/settings/hotkey.ts.
 pub const DEFAULT_SHORTCUT: &str = "CmdOrCtrl+Shift+Space";
 
 /// Event the frontend listens for to focus the input after the window is shown.

@@ -18,6 +18,7 @@ pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .manage(notifications::Scheduler::default())
+        .manage(notifications::Inbox::default())
         .plugin(
             tauri_plugin_sql::Builder::default()
                 .add_migrations(db::DB_URL, db::migrations())
@@ -88,10 +89,10 @@ pub fn run() {
             login::launch_at_login,
             login::set_launch_at_login,
             notifications::set_notification_schedule,
+            notifications::notifications_ready,
             notifications::notification_status,
             notifications::request_notifications,
-            notifications::open_notification_settings,
-            notifications::send_test_notification
+            notifications::open_notification_settings
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

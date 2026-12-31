@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  adoptBody,
   applyShortcut,
   block,
   hasContent,
@@ -101,5 +102,25 @@ describe("summaries", () => {
     const body = "# Agenda\n- budget\n- [ ] deck fri <!-- flow:n9 -->";
     expect(plainText(body)).toBe("Agenda\nbudget\ndeck fri");
     expect(linkedIds(body)).toEqual(["n9"]);
+  });
+});
+
+describe("lines that change elsewhere", () => {
+  it("reads a tab as one level of indent", () => {
+    expect(parseBody("- a\n\t- b\n\t\t- c").map((b) => b.indent)).toEqual([0, 1, 2]);
+  });
+
+  it("gives a link left on the next line back to its checkbox", () => {
+    const [check, text] = parseBody("- [ ] send deck\nfriday <!-- flow:abc -->");
+    expect(check).toMatchObject({ kind: "check", text: "send deck", link: "abc" });
+    expect(text).toMatchObject({ kind: "text", text: "friday" });
+  });
+
+  it("keeps the blocks it already has, and blank lines at the end", () => {
+    const current = parseBody("- a\n- b");
+    const blank = block("text");
+    const next = adoptBody("- a\n- new\n- b", [...current, blank]);
+    expect(next.map((b) => b.text)).toEqual(["a", "new", "b", ""]);
+    expect([next[0], next[2], next[3]]).toEqual([...current, blank]);
   });
 });

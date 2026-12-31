@@ -16,7 +16,6 @@ import {
   notificationStatus,
   openNotificationSettings,
   requestNotifications,
-  sendTestNotification,
 } from "../notifications/bridge";
 import { notifyNoteSaved, notifyNotesChanged } from "../capture/bridge";
 import { createDataActions } from "../data/actions";
@@ -24,14 +23,16 @@ import { backupInfo, openBackups, revealPath, saveExport, writeBackup } from "..
 import { createNotesRepository } from "../db/notes";
 import { createThreadsRepository } from "../db/threads";
 import { tauriDriver } from "../db/tauriDriver";
+import { onModelStatus, requestModelCheck } from "../enrichment/statusBridge";
 import { SettingsView, type SettingsSnapshot } from "./SettingsView";
 
 const notifications = {
   status: notificationStatus,
   request: requestNotifications,
   openSettings: openNotificationSettings,
-  sendTest: sendTestNotification,
 };
+
+const model = { subscribe: onModelStatus, check: requestModelCheck };
 
 const notes = createNotesRepository(tauriDriver);
 const threads = createThreadsRepository(tauriDriver);
@@ -79,7 +80,11 @@ async function listModels(): Promise<string[]> {
 }
 
 /** The settings form wired to Tauri, shown inside the main window. */
-export default function SettingsApp() {
+export default function SettingsApp({
+  onDirtyChange,
+}: {
+  onDirtyChange: (dirty: boolean) => void;
+}) {
   return (
     <SettingsView
       load={load}
@@ -95,6 +100,8 @@ export default function SettingsApp() {
       openAppleSettings={openAppleIntelligenceSettings}
       notifications={notifications}
       data={data}
+      model={model}
+      onDirtyChange={onDirtyChange}
     />
   );
 }

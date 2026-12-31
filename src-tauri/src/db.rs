@@ -46,6 +46,12 @@ pub fn migrations() -> Vec<Migration> {
             sql: include_str!("../migrations/0006_create_threads.sql"),
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 7,
+            description: "reminder_time",
+            sql: include_str!("../migrations/0007_reminder_time.sql"),
+            kind: MigrationKind::Up,
+        },
     ]
 }
 

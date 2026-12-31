@@ -25,10 +25,12 @@ export function isUnsorted(note: Note): boolean {
   return note.domain === null;
 }
 
-/** Open notes first (soonest due, then newest); done notes last (newest first). */
+/**
+ * Soonest due, then newest. A note ticked a moment ago keeps its place, so the next
+ * click on that spot doesn't land on another note.
+ */
 function compare(a: Note, b: Note): number {
-  if (a.status !== b.status) return a.status === "open" ? -1 : 1;
-  if (a.status === "open" && a.due !== b.due) {
+  if (a.due !== b.due) {
     if (a.due === null) return 1;
     if (b.due === null) return -1;
     return a.due < b.due ? -1 : 1;

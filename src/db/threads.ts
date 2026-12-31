@@ -1,5 +1,9 @@
 import type { Thread } from "../domain/thread";
+import { mergeLines } from "../domain/mergeLines";
 import type { SqlDriver } from "./driver";
+
+/** Another window changing the thread between a read and a write is rare; twice in a row more so. */
+const MAX_SAVE_ATTEMPTS = 8;
 
 export interface ThreadsRepository {
   /** Every thread, any order. */
@@ -9,8 +13,13 @@ export interface ThreadsRepository {
    * Writes `body` as the thread of `noteId`, creating it if needed (one per
    * note). A blank body deletes the thread, unless it carries prompted_at
    * (then the row stays, empty, so the prompt isn't asked again).
+   *
+   * `options.base` is the body the edit started from. When the saved one has moved on since
+   * (a line came in from the capture bar, a box was ticked in the crop-out window),
+   * the two are merged line by line, so neither side's lines are lost. Resolves to
+   * the body now saved. A `body` equal to its base writes nothing: it just reads.
    */
-  save(noteId: string, body: string, now?: Date): Promise<void>;
+  save(noteId: string, body: string, options?: { base?: string; now?: Date }): Promise<string>;
   /** Marks the "Add notes?" prompt as done for `noteId` (creating an empty thread if needed). */
   markPrompted(noteId: string, now?: Date): Promise<void>;
   /**
@@ -31,22 +40,45 @@ export function createThreadsRepository(db: SqlDriver): ThreadsRepository {
       return rows[0] ?? null;
     },
 
-    async save(noteId, body, now = new Date()) {
+    async save(noteId, body, { base, now = new Date() } = {}) {
       const at = now.toISOString();
-      if (body.trim() === "") {
-        await db.execute("DELETE FROM threads WHERE note_id = ? AND prompted_at IS NULL", [noteId]);
-        await db.execute("UPDATE threads SET body = '', updated_at = ? WHERE note_id = ?", [
-          at,
-          noteId,
-        ]);
-        return;
+      const read = async () =>
+        (await db.select<Thread>("SELECT * FROM threads WHERE note_id = ?", [noteId]))[0]?.body;
+      let current = await read();
+      if (body === base) return current ?? "";
+      for (let attempt = 0; attempt < MAX_SAVE_ATTEMPTS; attempt++) {
+        // An empty saved body is no thread: the page started from a template.
+        const saved = current ?? "";
+        const wanted =
+          base === undefined || saved.trim() === "" ? body : mergeLines(base, body, saved);
+        // Each write only lands if the body is still the one just read.
+        if (wanted.trim() === "") {
+          if (current === undefined) return "";
+          await db.execute(
+            "DELETE FROM threads WHERE note_id = ? AND body = ? AND prompted_at IS NULL",
+            [noteId, saved],
+          );
+          await db.execute(
+            "UPDATE threads SET body = '', updated_at = ? WHERE note_id = ? AND body = ?",
+            [at, noteId, saved],
+          );
+        } else if (current === undefined) {
+          await db.execute(
+            `INSERT INTO threads (note_id, body, created_at, updated_at)
+             VALUES (?, ?, ?, ?)
+             ON CONFLICT (note_id) DO NOTHING`,
+            [noteId, wanted, at, at],
+          );
+        } else if (wanted !== saved) {
+          await db.execute(
+            "UPDATE threads SET body = ?, updated_at = ? WHERE note_id = ? AND body = ?",
+            [wanted, at, noteId, saved],
+          );
+        }
+        current = await read();
+        if ((current ?? "") === (wanted.trim() === "" ? "" : wanted)) return current ?? "";
       }
-      await db.execute(
-        `INSERT INTO threads (note_id, body, created_at, updated_at)
-         VALUES (?, ?, ?, ?)
-         ON CONFLICT (note_id) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at`,
-        [noteId, body, at, at],
-      );
+      throw new Error("the thread kept changing while it was being saved");
     },
 
     async markPrompted(noteId, now = new Date()) {

@@ -39,7 +39,7 @@ export interface MiniWindowProps {
   /** Every thread. Without it, notes show no thread button. */
   loadThreads?: () => Promise<Thread[]>;
   /** Saves a thread after a checkbox was ticked here. */
-  saveThread?: (noteId: string, body: string) => Promise<void>;
+  saveThread?: (noteId: string, body: string, base: string) => Promise<string>;
 }
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -191,9 +191,10 @@ export function MiniWindow({
   const openNote = threadId ? notes?.find((n) => n.id === threadId) : undefined;
   const openThread = threadId ? withContent.get(threadId) : undefined;
   const statusOf = (id: string) => notes?.find((n) => n.id === id)?.status ?? null;
-  const saveBody = (noteId: string, body: string) => {
+  const saveBody = (noteId: string, body: string, base: string) => {
     setThreads((prev) => prev.map((t) => (t.note_id === noteId ? { ...t, body } : t)));
-    saveThread?.(noteId, body).catch((err: unknown) => {
+    // Lines added elsewhere meanwhile come back with the reload.
+    saveThread?.(noteId, body, base).then(reload, (err: unknown) => {
       setError(`Couldn't save the thread: ${message(err)}`);
     });
   };
@@ -242,7 +243,7 @@ export function MiniWindow({
           key={threadId}
           body={openThread.body}
           statusOf={statusOf}
-          save={(body) => saveBody(threadId, body)}
+          save={(body, base) => saveBody(threadId, body, base)}
           onToggleLinked={toggleLinked}
           onBack={() => setThreadId(null)}
         />
@@ -318,8 +319,8 @@ export function MiniWindow({
                   <button
                     type="button"
                     className="mini-thread-open"
-                    aria-label={`Open the thread of ${noteLabel(note)}`}
-                    title="Open thread"
+                    aria-label={`Open the notes page of ${noteLabel(note)}`}
+                    title="Open notes page"
                     onClick={() => setThreadId(note.id)}
                   >
                     <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">

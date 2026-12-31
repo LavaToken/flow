@@ -5,7 +5,8 @@ import {
   type CSSProperties,
   type KeyboardEvent,
 } from "react";
-import { applyShortcut, type Block } from "./blocks";
+import { isComposing } from "../domain/keys";
+import { applyShortcut, oneLine, type Block } from "./blocks";
 import { backspaceAt, indentAt, pasteAt, splitAt } from "./editing";
 import { isChecked } from "./links";
 
@@ -75,9 +76,11 @@ export function ThreadEditor({
     return true;
   }
 
-  function setText(index: number, text: string, caret: number) {
+  function setText(index: number, raw: string, caret: number) {
     const b = blocks[index];
     if (!b) return;
+    // Dictation and services can put line breaks into a field; a line stays one line.
+    const text = oneLine(raw);
     const typed = { ...b, text };
     const shortcut = applyShortcut(typed);
     const next = shortcut ?? typed;
@@ -99,7 +102,7 @@ export function ThreadEditor({
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>, index: number) {
-    if (event.nativeEvent.isComposing) return;
+    if (isComposing(event)) return;
     const el = event.currentTarget;
     const start = el.selectionStart;
     const end = el.selectionEnd;
@@ -110,8 +113,9 @@ export function ThreadEditor({
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
       toggle(index);
       handled = b.kind === "check";
-    } else if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
-      handled = apply(splitAt(blocks, index, start));
+    } else if (event.key === "Enter") {
+      // Shift+Enter too: a line break inside a line couldn't be saved as one.
+      handled = apply(splitAt(blocks, index, start, end));
     } else if (event.key === "Backspace" && collapsed && start === 0 && !event.metaKey) {
       handled = apply(backspaceAt(blocks, index));
     } else if (event.key === "Tab" && !event.metaKey && !event.altKey) {

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { Note } from "./note";
-import { detectRecurrence, nextOccurrence, stripRecurrenceFromTitle } from "./recurrence";
+import {
+  detectRecurrence,
+  firstOccurrence,
+  nextOccurrence,
+  stripRecurrenceFromTitle,
+} from "./recurrence";
 
 const LA = "America/Los_Angeles";
 
@@ -19,6 +24,12 @@ function note(overrides: Partial<Note> = {}): Note {
     urgency: null,
     recurrence: "daily",
     snoozed_until: null,
+    remind_before: null,
+    armed_at: null,
+    reminded_at: null,
+    recurrence_day: null,
+    repeat_of: null,
+    edited: 0,
     ...overrides,
   };
 }
@@ -72,6 +83,7 @@ describe("nextOccurrence", () => {
     expect(nextOccurrence(note({ ...due, recurrence: "daily" }), NOW, LA)).toEqual({
       due: "2026-12-17T23:30:00.000Z",
       due_confidence: "exact",
+      recurrence_day: null,
     });
     expect(nextOccurrence(note({ ...due, recurrence: "weekly" }), NOW, LA)?.due).toBe(
       "2026-12-23T23:30:00.000Z",
@@ -123,6 +135,34 @@ describe("nextOccurrence", () => {
     expect(nextOccurrence(note({ recurrence: "daily" }), NOW, LA)).toEqual({
       due: "2026-12-17T17:00:00.000Z",
       due_confidence: "fuzzy",
+      recurrence_day: null,
     });
+  });
+
+  it("goes back to the 31st after a short month", () => {
+    let n = note({
+      due: "2027-01-31T17:00:00.000Z",
+      due_confidence: "fuzzy",
+      recurrence: "monthly",
+    });
+    const dues: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const next = nextOccurrence(n, new Date(n.due ?? ""), LA);
+      if (!next) break;
+      dues.push(next.due.slice(0, 10));
+      n = { ...n, ...next };
+    }
+    expect(dues).toEqual(["2027-02-28", "2027-03-31", "2027-04-30"]);
+  });
+});
+
+describe("firstOccurrence", () => {
+  it("is the next 9:00, skipping the weekend for weekdays", () => {
+    // Fri Dec 18 2026, 11:00, then 08:00, in Los Angeles.
+    const late = new Date("2026-12-18T19:00:00.000Z");
+    const early = new Date("2026-12-18T16:00:00.000Z");
+    expect(firstOccurrence("daily", early, LA).due).toBe("2026-12-18T17:00:00.000Z");
+    expect(firstOccurrence("daily", late, LA).due).toBe("2026-12-19T17:00:00.000Z");
+    expect(firstOccurrence("weekdays", late, LA).due).toBe("2026-12-21T17:00:00.000Z");
   });
 });

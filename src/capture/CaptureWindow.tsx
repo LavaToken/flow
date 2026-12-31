@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { isComposing } from "../domain/keys";
+import type { When } from "../domain/parser";
+import { useWhenPreview } from "../notes/useWhenPreview";
 import { prefersReducedMotion } from "../main-window/motion";
 import "./capture.css";
 
@@ -13,6 +16,8 @@ export interface CaptureWindowProps {
    * shown in the bar before Enter; null when it would be saved as a note.
    */
   threadTarget?: (text: string) => Promise<string | null>;
+  /** Reads the date in the text, shown in the bar before Enter. */
+  readWhen?: (text: string) => Promise<When>;
 }
 
 /** How long the "sent" animation plays after a note is saved, before the bar hides (ms). */
@@ -28,10 +33,11 @@ function replay(el: HTMLElement | null, className: string) {
 
 /**
  * The quick-capture bar, styled like a system search field. Enter saves (the
- * text lifts away and a tick draws in), Escape discards. Clicking outside hides
- * the window too (see capture.rs) and keeps the draft for next time.
+ * text lifts away and a tick draws in). Escape and clicking outside (see
+ * capture.rs) hide the bar and keep the draft; after Escape it comes back selected,
+ * so typing starts afresh. The date flow understands shows while typing.
  */
-export function CaptureWindow({ save, hide, onShown, threadTarget }: CaptureWindowProps) {
+export function CaptureWindow({ save, hide, onShown, threadTarget, readWhen }: CaptureWindowProps) {
   const [text, setText] = useState("");
   const [target, setTarget] = useState<{ text: string; label: string } | null>(null);
   useEffect(() => {
@@ -51,16 +57,24 @@ export function CaptureWindow({ save, hide, onShown, threadTarget }: CaptureWind
   }, [text, threadTarget]);
   // Only for the text it was worked out for, so it never lingers after edits.
   const targetLabel = target?.text === text ? target.label : null;
+  const when = useWhenPreview(text, readWhen);
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState(false);
   const saving = useRef(false);
   const input = useRef<HTMLInputElement>(null);
   const bar = useRef<HTMLDivElement>(null);
+  const dismissed = useRef(false);
+  const latest = useRef(text);
+  useEffect(() => {
+    latest.current = text;
+  }, [text]);
 
   useEffect(
     () =>
       onShown(() => {
         input.current?.focus();
+        if (dismissed.current) input.current?.select();
+        dismissed.current = false;
         replay(bar.current, "is-entering");
       }),
     [onShown],
@@ -71,6 +85,7 @@ export function CaptureWindow({ save, hide, onShown, threadTarget }: CaptureWind
   }, [error]);
 
   async function submit() {
+    const submitted = text;
     const value = text.trim();
     if (value.length === 0 || saving.current) return;
     saving.current = true;
@@ -84,6 +99,13 @@ export function CaptureWindow({ save, hide, onShown, threadTarget }: CaptureWind
       return;
     }
     setError(null);
+    if (latest.current !== submitted) {
+      // Typing went on while it was saving: that is the next note, so stay open.
+      const rest = latest.current;
+      setText(rest.startsWith(submitted) ? rest.slice(submitted.length).trimStart() : rest);
+      saving.current = false;
+      return;
+    }
     setSent(true);
     const delay = prefersReducedMotion() ? 0 : SENT_MS;
     await new Promise((resolve) => setTimeout(resolve, delay));
@@ -94,14 +116,14 @@ export function CaptureWindow({ save, hide, onShown, threadTarget }: CaptureWind
   }
 
   async function dismiss() {
-    setText("");
+    dismissed.current = true;
     setError(null);
     await hide();
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     // Let IME composition (e.g. Japanese, Chinese input) finish first.
-    if (event.nativeEvent.isComposing) return;
+    if (isComposing(event)) return;
     if (event.key === "Enter") {
       event.preventDefault();
       void submit();
@@ -147,8 +169,12 @@ export function CaptureWindow({ save, hide, onShown, threadTarget }: CaptureWind
           {error}
         </p>
       ) : targetLabel ? (
-        <span className="capture-thread" title={`Adds a line to the thread of ${targetLabel}`}>
+        <span className="capture-thread" title={`Adds a line to the notes page of ${targetLabel}`}>
           ↳ {targetLabel}
+        </span>
+      ) : when ? (
+        <span className="capture-thread capture-when" role="status">
+          {when}
         </span>
       ) : (
         <kbd className="capture-hint" aria-hidden="true">

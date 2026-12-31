@@ -108,10 +108,32 @@ function step(wall: WallClock, rule: Recurrence, dayOfMonth: number): WallClock 
   }
 }
 
+/** The occurrence after `at`, one step of `rule` on, at the same time of day in `tz`. */
+export function stepOccurrence(at: Date, rule: Recurrence, tz: string): Date {
+  const wall = zonedWallClock(at, tz);
+  return zonedTimeToUtc(step(wall, rule, wall.day), tz);
+}
+
 export interface Occurrence {
   /** ISO 8601 instant. */
   due: string;
   due_confidence: Exclude<DueConfidence, "none">;
+  /** The day of the month a monthly or yearly series belongs on; null for the others. */
+  recurrence_day: number | null;
+}
+
+/**
+ * When a repeating note without a due date is first due: the next 9:00 (skipping
+ * the weekend for weekdays), so it reminds from the start.
+ */
+export function firstOccurrence(rule: Recurrence, now: Date, tz: string): Occurrence {
+  const wall = { ...zonedWallClock(now, tz), hour: DEFAULT_DUE_HOUR, minute: 0, second: 0 };
+  let at = zonedTimeToUtc(wall, tz);
+  if (at <= now) at = stepOccurrence(at, "daily", tz);
+  const { year, month, day } = zonedWallClock(at, tz);
+  const weekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+  if (rule === "weekdays" && (weekday === 0 || weekday === 6)) at = stepOccurrence(at, rule, tz);
+  return { due: at.toISOString(), due_confidence: "fuzzy", recurrence_day: null };
 }
 
 /**
@@ -131,7 +153,8 @@ export function nextOccurrence(note: Note, now: Date, tz: string): Occurrence | 
   } else {
     wall = { ...zonedWallClock(now, tz), hour: DEFAULT_DUE_HOUR, minute: 0, second: 0 };
   }
-  const dayOfMonth = wall.day;
+  // The day the series started on, so the 31st comes back after February.
+  const dayOfMonth = note.recurrence_day ?? wall.day;
   let at: Date;
   // A day's worth of steps for each year a daily series was left: plenty.
   let guard = 5000;
@@ -142,5 +165,6 @@ export function nextOccurrence(note: Note, now: Date, tz: string): Occurrence | 
   return {
     due: at.toISOString(),
     due_confidence: hasDue && note.due_confidence === "exact" ? "exact" : "fuzzy",
+    recurrence_day: rule === "monthly" || rule === "yearly" ? dayOfMonth : null,
   };
 }

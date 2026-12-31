@@ -1,3 +1,4 @@
+import { isComposing } from "../domain/keys";
 import { forwardRef, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { QUICK_FILTERS, type QuickFilter } from "./filters";
 
@@ -21,7 +22,7 @@ export const SearchBar = forwardRef<HTMLInputElement, SearchBarProps>(function S
   ref,
 ) {
   function onKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
-    if (event.nativeEvent.isComposing) return;
+    if (isComposing(event)) return;
     if (event.key === "Escape") {
       event.preventDefault();
       if (query !== "") onQuery("");

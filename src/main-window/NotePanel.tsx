@@ -9,6 +9,8 @@ import {
   type Recurrence,
   type Urgency,
 } from "../domain/note";
+import { isComposing } from "../domain/keys";
+import { describeRemindBefore, REMIND_OPTIONS } from "../domain/reminder";
 import { isSnoozeOption, SNOOZE_OPTIONS, type SnoozeOption } from "../domain/snooze";
 import { DEFAULT_TIME, type DetailsDraft } from "./details";
 
@@ -34,11 +36,15 @@ export interface NotePanelProps {
   snoozedLabel?: string | null;
   /** Snoozes the note, or wakes it (null). Without it there is no snooze control. */
   onSnooze?: (option: SnoozeOption | null) => void;
+  /** What the user typed, when the row shows something else. */
+  typed?: string | null;
+  /** Why the note couldn't be sorted, with a way to try again. */
+  failure?: { reason: string; retrying: boolean; onRetry: () => void } | null;
 }
 
 /**
  * The details that open under the selected note: due date, time, domain,
- * urgency, repeat and snooze, as quiet inline controls. A pick from a menu or
+ * reminder, urgency, repeat and snooze, as quiet inline controls. A pick from a menu or
  * clearing the date or time saves at once; a date or time saves when its field loses
  * focus or on Enter. A time picked without a date gets the next day it comes
  * round. Escape reverts. The title is edited on the row itself.
@@ -53,9 +59,16 @@ export function NotePanel({
   onRevert,
   snoozedLabel = null,
   onSnooze,
+  typed = null,
+  failure = null,
 }: NotePanelProps) {
+  const early = draft.remind_before;
+  const remindOptions: number[] = [...REMIND_OPTIONS];
+  // One from the note's own words ("remind me at 7am") may not be on the list.
+  if (early && !remindOptions.includes(early)) remindOptions.push(early);
+  remindOptions.sort((a, b) => a - b);
   function onKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
-    if (event.nativeEvent.isComposing) return;
+    if (isComposing(event)) return;
     if (event.key === "Enter" && !(event.target instanceof HTMLButtonElement)) {
       event.preventDefault();
       onSave();
@@ -88,7 +101,14 @@ export function NotePanel({
               <path d="M2.5 6.5h11M5.5 2v3M10.5 2v3" />
             </>
           }
-          onChange={(date) => onChange({ ...draft, date, time: date ? draft.time : "" })}
+          onChange={(date) =>
+            onChange({
+              ...draft,
+              date,
+              time: date ? draft.time : "",
+              remind_before: date ? draft.remind_before : null,
+            })
+          }
           onSave={onSave}
         />
         <DueChip
@@ -105,6 +125,32 @@ export function NotePanel({
           onChange={(time) => onChange({ ...draft, time })}
           onSave={onSave}
         />
+        {draft.date !== "" && (
+          <span className={`note-chip${early ? " is-active" : ""}`}>
+            <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+              <path d="M8 2.5a3.5 3.5 0 0 0-3.5 3.5v2.5L3 11h10l-1.5-2.5V6A3.5 3.5 0 0 0 8 2.5ZM6.5 13a1.5 1.5 0 0 0 3 0" />
+            </svg>
+            <select
+              id={id("remind")}
+              aria-label="Reminder"
+              value={early ?? 0}
+              onChange={(e) => {
+                const minutes = Number(e.target.value);
+                onChange({ ...draft, remind_before: minutes === 0 ? null : minutes });
+                onSave();
+              }}
+            >
+              <option value={0}>
+                {draft.time ? "Remind at due time" : "Remind at 9:00 that day"}
+              </option>
+              {remindOptions.map((m) => (
+                <option key={m} value={m}>
+                  Remind {describeRemindBefore(m)}
+                </option>
+              ))}
+            </select>
+          </span>
+        )}
         <span className="note-chip">
           <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
             <path d="M2.5 4.5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2z" />
@@ -202,6 +248,20 @@ export function NotePanel({
             </select>
           </span>
         )}
+        {failure && (
+          <p className="note-panel-line">
+            {failure.reason}{" "}
+            <button
+              type="button"
+              className="notes-link"
+              disabled={failure.retrying}
+              onClick={failure.onRetry}
+            >
+              {failure.retrying ? "Trying…" : "Try again"}
+            </button>
+          </p>
+        )}
+        {typed && <p className="note-panel-line note-typed">You typed: {typed}</p>}
       </div>
     </div>
   );
